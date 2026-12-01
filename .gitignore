@@ -1,0 +1,36 @@
+.idea
+.vscode/
+
+# Dart / Flutter build & tool caches
+/.dart_tool/
+**/.dart_tool/
+**/build/
+.flutter-plugins
+.flutter-plugins-dependencies
+.fvm/
+.refena_inspector/
+
+# Rust workspace build output
+/target/
+
+# Release artifacts (published via GitHub Releases instead)
+/releases/
+
+# Signing keys & local environment configs (NEVER commit)
+/secrets
+**/key.properties
+**/local.properties
+**/*.jks
+**/*.keystore
+**/.gradle/
+**/.kotlin/
+
+# Linux AppImage & Windows MSIX temp outputs
+/app/AppDir
+/app/appimage-build
+/support/build/msix/content/resources.pri
+/support/submodules/
+
+# OS metadata
+.DS_Store
+Thumbs.db

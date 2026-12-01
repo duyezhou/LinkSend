@@ -1,0 +1,655 @@
+import 'dart:async';
+
+import 'package:file_selector/file_selector.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:localsend_app/chat/chat_bubble.dart';
+import 'package:localsend_app/chat/chat_drop_zone.dart';
+import 'package:localsend_app/chat/chat_models.dart';
+import 'package:localsend_app/chat/chat_provider.dart';
+import 'package:localsend_app/model/cross_file.dart';
+import 'package:localsend_app/provider/network/nearby_devices_provider.dart';
+import 'package:localsend_app/remote/remote_models.dart';
+import 'package:localsend_app/remote/remote_provider.dart';
+import 'package:localsend_app/remote/remote_wol.dart';
+import 'package:localsend_app/remote/widgets/manual_connect_dialog.dart';
+import 'package:localsend_app/remote/widgets/remote_camera_voice_page.dart';
+import 'package:localsend_app/remote/widgets/remote_file_manager_page.dart';
+import 'package:localsend_app/remote/widgets/remote_session_page.dart';
+import 'package:localsend_app/remote/widgets/remote_terminal_page.dart';
+import 'package:localsend_app/util/native/cross_file_converters.dart';
+import 'package:localsend_app/util/native/platform_check.dart';
+import 'package:localsend_app/util/ui/snackbar.dart';
+import 'package:localsend_isolates/model/device.dart';
+import 'package:refena_flutter/refena_flutter.dart';
+
+class ChatConversationView extends StatefulWidget {
+  final String peerFingerprint;
+  final bool showBackButton;
+
+  const ChatConversationView({
+    required this.peerFingerprint,
+    this.showBackButton = false,
+    super.key,
+  });
+
+  @override
+  State<ChatConversationView> createState() => _ChatConversationViewState();
+}
+
+class _ChatConversationViewState extends State<ChatConversationView> with Refena {
+  final _textController = TextEditingController();
+  final _scrollController = ScrollController();
+  final _focusNode = FocusNode();
+  int _lastMessageCount = 0;
+  bool _launchingRemote = false;
+
+  @override
+  void dispose() {
+    _textController.dispose();
+    _scrollController.dispose();
+    _focusNode.dispose();
+    super.dispose();
+  }
+
+  void _scrollToBottom() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scrollController.hasClients) {
+        unawaited(
+          _scrollController.animateTo(
+            _scrollController.position.maxScrollExtent,
+            duration: const Duration(milliseconds: 200),
+            curve: Curves.easeOut,
+          ),
+        );
+      }
+    });
+  }
+
+  Device? _resolveOnlineDevice() {
+    return ref.read(nearbyDevicesProvider).devices[widget.peerFingerprint];
+  }
+
+  Future<void> _launchRemoteTool(RemoteToolType tool) async {
+    if (_launchingRemote) {
+      return;
+    }
+    final peer = ref.read(chatProvider).peers[widget.peerFingerprint];
+    final online = _resolveOnlineDevice();
+    final alias = online?.alias ?? peer?.alias ?? '目标设备';
+
+    if (tool == RemoteToolType.wol) {
+      final mac = peer?.macAddress;
+      if (mac == null || mac.isEmpty) {
+        if (mounted) {
+          context.showSnackBar('请先在设备管理中填写该设备的网卡 MAC 地址（或先在线配对一次自动获取）');
+          await showDialog<void>(
+            context: context,
+            builder: (_) => PeerOrganizationDialog(
+              fingerprint: widget.peerFingerprint,
+              currentAlias: alias,
+              existingPeer: peer,
+            ),
+          );
+        }
+        return;
+      }
+      try {
+        await WakeOnLanService.wake(macAddress: mac, lastKnownIp: online?.ip ?? peer?.lastIp);
+        if (mounted) {
+          context.showSnackBar('已向 $alias ($mac) 发送局域网唤醒魔术包');
+        }
+      } catch (e) {
+        if (mounted) {
+          context.showSnackBar('发送唤醒包失败：$e');
+        }
+      }
+      return;
+    }
+
+    final targetIp = online?.ip ?? peer?.lastIp;
+    if (targetIp == null || targetIp.isEmpty) {
+      if (mounted) {
+        context.showSnackBar('对方当前不在线且无历史直连地址');
+      }
+      return;
+    }
+
+    setState(() => _launchingRemote = true);
+    final isAlreadyPaired = peer?.trusted == true && peer?.pairToken != null && peer!.pairToken!.isNotEmpty;
+    if (!isAlreadyPaired && mounted) {
+      context.showSnackBar('正在请求与「$alias」首次配对，请在对方设备上点击「同意并配对」...');
+    }
+
+    try {
+      final session = await ref.notifier(remoteProvider).ensurePairedAndOpenSession(
+            peerFingerprint: widget.peerFingerprint,
+            overrideHost: targetIp,
+            overrideRemotePort: peer?.remotePort ?? kDefaultRemotePort,
+            autoStartDesktop: tool == RemoteToolType.desktop,
+          );
+      if (!mounted) {
+        return;
+      }
+      switch (tool) {
+        case RemoteToolType.desktop:
+          await Navigator.of(context).push(
+            MaterialPageRoute<void>(builder: (_) => RemoteSessionPage(initialSessionId: session.sessionId)),
+          );
+        case RemoteToolType.files:
+          await Navigator.of(context).push(
+            MaterialPageRoute<void>(builder: (_) => RemoteFileManagerPage(session: session)),
+          );
+        case RemoteToolType.terminal:
+          await Navigator.of(context).push(
+            MaterialPageRoute<void>(builder: (_) => RemoteTerminalPage(session: session)),
+          );
+        case RemoteToolType.camera:
+          await Navigator.of(context).push(
+            MaterialPageRoute<void>(builder: (_) => RemoteCameraVoicePage(session: session)),
+          );
+        case RemoteToolType.wol:
+          break;
+      }
+    } catch (e) {
+      if (mounted) {
+        context.showSnackBar('远程连接未能建立：$e');
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _launchingRemote = false);
+      }
+    }
+  }
+
+  Future<void> _sendCurrentText() async {
+    final text = _textController.text.trim();
+    if (text.isEmpty) {
+      return;
+    }
+    final target = _resolveOnlineDevice();
+    if (target == null) {
+      if (mounted) {
+        context.showSnackBar('对方当前不在线，无法发送消息');
+      }
+      return;
+    }
+    _textController.clear();
+    await ref.notifier(chatProvider).sendTextOrLink(target: target, rawText: text);
+    _scrollToBottom();
+  }
+
+  Future<void> _handleDroppedPayload(DroppedChatPayload payload) async {
+    final target = _resolveOnlineDevice();
+    if (target == null) {
+      if (mounted) {
+        context.showSnackBar('对方当前不在线，请等待设备上线后再拖入发送');
+      }
+      return;
+    }
+    await ref.notifier(chatProvider).sendDroppedPayload(target: target, payload: payload);
+    _scrollToBottom();
+  }
+
+  Future<void> _handleSmartPaste() async {
+    final payload = await readClipboardAsDroppedPayload();
+    if (payload.isEmpty) {
+      if (mounted) {
+        context.showSnackBar('剪贴板为空');
+      }
+      return;
+    }
+
+    if (payload.filePaths.isNotEmpty || payload.directoryPaths.isNotEmpty || payload.inlineImages.isNotEmpty) {
+      await _handleDroppedPayload(payload);
+      return;
+    }
+
+    final text = payload.text ?? payload.url ?? '';
+    if (text.isNotEmpty) {
+      final sel = _textController.selection;
+      final current = _textController.text;
+      if (sel.isValid && sel.start >= 0 && sel.end >= sel.start) {
+        _textController.text = current.replaceRange(sel.start, sel.end, text);
+        _textController.selection = TextSelection.collapsed(offset: sel.start + text.length);
+      } else {
+        _textController.text = '$current$text';
+        _textController.selection = TextSelection.collapsed(offset: _textController.text.length);
+      }
+    }
+  }
+
+  Future<void> _pickAndSendImages() async {
+    final target = _resolveOnlineDevice();
+    if (target == null) {
+      if (mounted) {
+        context.showSnackBar('对方当前不在线');
+      }
+      return;
+    }
+    final picker = ImagePicker();
+    final picked = await picker.pickMultiImage();
+    if (picked.isEmpty) {
+      return;
+    }
+    final files = <CrossFile>[];
+    for (final xFile in picked) {
+      files.add(await CrossFileConverters.convertXFile(xFile));
+    }
+    await ref.notifier(chatProvider).sendFiles(target: target, files: files);
+    _scrollToBottom();
+  }
+
+  Future<void> _pickAndSendFiles() async {
+    final target = _resolveOnlineDevice();
+    if (target == null) {
+      if (mounted) {
+        context.showSnackBar('对方当前不在线');
+      }
+      return;
+    }
+    final picked = await openFiles();
+    if (picked.isEmpty) {
+      return;
+    }
+    final files = <CrossFile>[];
+    for (final xFile in picked) {
+      files.add(await CrossFileConverters.convertXFile(xFile));
+    }
+    if (files.isNotEmpty) {
+      await ref.notifier(chatProvider).sendFiles(target: target, files: files);
+      _scrollToBottom();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final chatState = context.watch(chatProvider);
+    final onlineDevice = context.watch(nearbyDevicesProvider.select((s) => s.devices[widget.peerFingerprint]));
+    final peer = chatState.peers[widget.peerFingerprint];
+    final messages = chatState.messagesByPeer[widget.peerFingerprint] ?? const <ChatMessage>[];
+
+    if (messages.length != _lastMessageCount) {
+      _lastMessageCount = messages.length;
+      _scrollToBottom();
+    }
+
+    final alias = onlineDevice?.alias ?? peer?.alias ?? '未知设备';
+    final effectiveIp = onlineDevice?.ip ?? peer?.lastIp;
+    final isReachable = onlineDevice != null || (effectiveIp != null && effectiveIp.isNotEmpty);
+    final subtitle = onlineDevice != null
+        ? '在线 · ${onlineDevice.ip ?? ''}${onlineDevice.deviceModel != null ? ' · ${onlineDevice.deviceModel}' : ''}'
+        : (effectiveIp != null ? '直连地址 $effectiveIp' : '离线');
+    final isPaired = peer?.trusted == true;
+
+    return ChatDropZone(
+      enabled: checkPlatformIsDesktop(),
+      onDropPayload: _handleDroppedPayload,
+      child: Column(
+        children: [
+          // Header with one-click Remote Control button & Pairing Status
+          Material(
+            color: theme.colorScheme.surfaceContainerLow,
+            elevation: 0.5,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              child: Row(
+                children: [
+                  if (widget.showBackButton)
+                    IconButton(
+                      icon: const Icon(Icons.arrow_back),
+                      onPressed: () => Navigator.of(context).pop(),
+                    ),
+                  Stack(
+                    children: [
+                      CircleAvatar(
+                        backgroundColor: theme.colorScheme.primaryContainer,
+                        child: Icon(
+                          Icons.devices_rounded,
+                          color: theme.colorScheme.onPrimaryContainer,
+                        ),
+                      ),
+                      Positioned(
+                        right: 0,
+                        bottom: 0,
+                        child: Container(
+                          width: 11,
+                          height: 11,
+                          decoration: BoxDecoration(
+                            color: onlineDevice != null ? Colors.green : Colors.grey,
+                            shape: BoxShape.circle,
+                            border: Border.all(color: theme.colorScheme.surface, width: 2),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                alias,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+                              ),
+                            ),
+                            if (peer?.favorite == true)
+                              const Padding(
+                                padding: EdgeInsets.only(left: 4),
+                                child: Icon(Icons.star_rounded, size: 17, color: Colors.amber),
+                              ),
+                          ],
+                        ),
+                        Text(
+                          subtitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  // Prominent Remote Control Button inside the Chat Box
+                  FilledButton.tonalIcon(
+                    onPressed: (_launchingRemote || !isReachable) ? null : () => _launchRemoteTool(RemoteToolType.desktop),
+                    icon: _launchingRemote
+                        ? const SizedBox(
+                            width: 15,
+                            height: 15,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.desktop_windows_rounded, size: 18),
+                    label: const Text('远程'),
+                  ),
+                  const SizedBox(width: 6),
+                  Tooltip(
+                    message: isPaired ? '已双向配对：互传与远程控制均免确认（点击可取消配对）' : '未配对：首次传输或点击远程时同意一次即可完成双向配对',
+                    child: ActionChip(
+                      visualDensity: VisualDensity.compact,
+                      avatar: Icon(
+                        isPaired ? Icons.verified_user : Icons.shield_outlined,
+                        size: 16,
+                        color: isPaired ? Colors.green : theme.colorScheme.onSurfaceVariant,
+                      ),
+                      label: Text(isPaired ? '已配对' : '未配对'),
+                      onPressed: () async {
+                        if (isPaired) {
+                          final confirm = await showDialog<bool>(
+                            context: context,
+                            builder: (ctx) => AlertDialog(
+                              title: const Text('取消设备配对'),
+                              content: Text('取消与「$alias」的配对后，下次收发文件或发起远程控制将重新弹出首次配对确认。'),
+                              actions: [
+                                TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('保留配对')),
+                                FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('取消配对')),
+                              ],
+                            ),
+                          );
+                          if (confirm == true) {
+                            await ref.notifier(chatProvider).unpairPeer(widget.peerFingerprint, onlineIp: effectiveIp);
+                          }
+                        } else if (isReachable) {
+                          await _launchRemoteTool(RemoteToolType.desktop);
+                        }
+                      },
+                    ),
+                  ),
+                  PopupMenuButton<String>(
+                    tooltip: '远程工具与对话选项',
+                    onSelected: (value) async {
+                      switch (value) {
+                        case 'remote_desktop':
+                          await _launchRemoteTool(RemoteToolType.desktop);
+                        case 'remote_files':
+                          await _launchRemoteTool(RemoteToolType.files);
+                        case 'remote_terminal':
+                          await _launchRemoteTool(RemoteToolType.terminal);
+                        case 'remote_camera':
+                          await _launchRemoteTool(RemoteToolType.camera);
+                        case 'wol':
+                          await _launchRemoteTool(RemoteToolType.wol);
+                        case 'organize':
+                          await showDialog<void>(
+                            context: context,
+                            builder: (_) => PeerOrganizationDialog(
+                              fingerprint: widget.peerFingerprint,
+                              currentAlias: alias,
+                              existingPeer: peer,
+                            ),
+                          );
+                        case 'clear':
+                          await ref.notifier(chatProvider).clearConversation(widget.peerFingerprint);
+                      }
+                    },
+                    itemBuilder: (_) => const [
+                      PopupMenuItem(
+                        value: 'remote_desktop',
+                        child: ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          leading: Icon(Icons.desktop_windows_rounded),
+                          title: Text('远程桌面控制'),
+                        ),
+                      ),
+                      PopupMenuItem(
+                        value: 'remote_files',
+                        child: ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          leading: Icon(Icons.folder_shared_outlined),
+                          title: Text('远程文件管理'),
+                        ),
+                      ),
+                      PopupMenuItem(
+                        value: 'remote_terminal',
+                        child: ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          leading: Icon(Icons.terminal_rounded),
+                          title: Text('远程终端 (Shell)'),
+                        ),
+                      ),
+                      PopupMenuItem(
+                        value: 'remote_camera',
+                        child: ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          leading: Icon(Icons.videocam_outlined),
+                          title: Text('远程摄像头与语音'),
+                        ),
+                      ),
+                      PopupMenuItem(
+                        value: 'wol',
+                        child: ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          leading: Icon(Icons.power_settings_new_rounded),
+                          title: Text('网络唤醒 (WoL)'),
+                        ),
+                      ),
+                      PopupMenuDivider(),
+                      PopupMenuItem(
+                        value: 'organize',
+                        child: ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          leading: Icon(Icons.star_border_rounded),
+                          title: Text('收藏、分组与唤醒设置'),
+                        ),
+                      ),
+                      PopupMenuItem(
+                        value: 'clear',
+                        child: ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          leading: Icon(Icons.delete_sweep_outlined),
+                          title: Text('清空聊天记录'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+
+          // Message List
+          Expanded(
+            child: messages.isEmpty
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.chat_bubble_outline_rounded, size: 56, color: theme.colorScheme.outline),
+                          const SizedBox(height: 12),
+                          Text(
+                            '开始与 $alias 对话或远程协助',
+                            style: theme.textTheme.titleMedium,
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            checkPlatformIsDesktop()
+                                ? '直接将文件、文件夹、图片、文字或链接拖入发送，或点击右上角「远程」一键控制对方设备（仅需首次同意）'
+                                : '发送文字、链接、图片或点击右上角「远程」控制对方设备，首次同意即双向配对',
+                            textAlign: TextAlign.center,
+                            style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                : ListView.builder(
+                    controller: _scrollController,
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    itemCount: messages.length,
+                    itemBuilder: (context, index) {
+                      final msg = messages[index];
+                      return ChatBubble(
+                        message: msg,
+                        onRetry: onlineDevice != null ? () => ref.notifier(chatProvider).retryMessage(target: onlineDevice, message: msg) : null,
+                        onDelete: ({required deleteLocalFile}) => ref.notifier(chatProvider).deleteMessage(
+                              peerFingerprint: widget.peerFingerprint,
+                              messageId: msg.id,
+                              deleteLocalFile: deleteLocalFile,
+                            ),
+                      );
+                    },
+                  ),
+          ),
+
+          // Composer Bar
+          Material(
+            color: theme.colorScheme.surfaceContainerLow,
+            elevation: 2,
+            child: SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    IconButton(
+                      tooltip: '发送图片',
+                      icon: const Icon(Icons.image_outlined),
+                      onPressed: _pickAndSendImages,
+                    ),
+                    IconButton(
+                      tooltip: '发送文件',
+                      icon: const Icon(Icons.attach_file_rounded),
+                      onPressed: _pickAndSendFiles,
+                    ),
+                    IconButton(
+                      tooltip: '粘贴剪贴板（文字/链接/截图/文件）',
+                      icon: const Icon(Icons.content_paste_go_rounded),
+                      onPressed: _handleSmartPaste,
+                    ),
+                    const SizedBox(width: 4),
+                    Expanded(
+                      child: Focus(
+                        onKeyEvent: (node, event) {
+                          if (event is KeyDownEvent) {
+                            final isCtrlOrMeta = HardwareKeyboard.instance.isControlPressed || HardwareKeyboard.instance.isMetaPressed;
+                            if (isCtrlOrMeta && event.logicalKey == LogicalKeyboardKey.keyV) {
+                              unawaited(_handleSmartPaste());
+                              return KeyEventResult.handled;
+                            }
+                            if (checkPlatformIsDesktop() &&
+                                event.logicalKey == LogicalKeyboardKey.enter &&
+                                !HardwareKeyboard.instance.isShiftPressed) {
+                              unawaited(_sendCurrentText());
+                              return KeyEventResult.handled;
+                            }
+                          }
+                          return KeyEventResult.ignored;
+                        },
+                        child: TextField(
+                          controller: _textController,
+                          focusNode: _focusNode,
+                          minLines: 1,
+                          maxLines: 5,
+                          textInputAction: checkPlatformIsDesktop() ? TextInputAction.newline : TextInputAction.send,
+                          onSubmitted: (_) => _sendCurrentText(),
+                          decoration: InputDecoration(
+                            hintText: onlineDevice != null
+                                ? (checkPlatformIsDesktop() ? '输入文字/链接（Enter 发送，或直接拖入任意内容）' : '输入文字或链接...')
+                                : '设备离线（若处于跨网段/VPN，仍可点击右上角「远程」直连）',
+                            isDense: true,
+                            filled: true,
+                            fillColor: theme.colorScheme.surface,
+                            contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(20),
+                              borderSide: BorderSide.none,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    IconButton.filled(
+                      tooltip: '发送',
+                      icon: const Icon(Icons.send_rounded),
+                      onPressed: onlineDevice != null ? _sendCurrentText : null,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class ChatConversationPage extends StatelessWidget {
+  final String peerFingerprint;
+
+  const ChatConversationPage({
+    required this.peerFingerprint,
+    super.key,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: SafeArea(
+        child: ChatConversationView(
+          peerFingerprint: peerFingerprint,
+          showBackButton: true,
+        ),
+      ),
+    );
+  }
+}

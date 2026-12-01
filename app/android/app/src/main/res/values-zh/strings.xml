@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">LinkSend</string>
+    <string name="a11y_service_label">LinkSend · 远程触控协助</string>
+</resources>

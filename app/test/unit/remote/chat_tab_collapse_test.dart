@@ -1,0 +1,268 @@
+import 'dart:io';
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:localsend_app/chat/chat_bubble.dart';
+import 'package:localsend_app/chat/chat_conversation_view.dart';
+import 'package:localsend_app/chat/chat_models.dart';
+import 'package:localsend_app/chat/chat_provider.dart';
+import 'package:localsend_app/chat/chat_storage.dart';
+import 'package:localsend_app/chat/chat_tab.dart';
+import 'package:localsend_app/model/state/nearby_devices_state.dart';
+import 'package:localsend_app/pages/about/about_page.dart';
+import 'package:localsend_app/pages/donation/donation_page.dart';
+import 'package:localsend_app/provider/favorites_provider.dart';
+import 'package:localsend_app/provider/local_ip_provider.dart';
+import 'package:localsend_app/provider/logging/discovery_logs_provider.dart';
+import 'package:localsend_app/provider/network/nearby_devices_provider.dart';
+import 'package:localsend_app/provider/network/scan_facade.dart';
+import 'package:localsend_isolates/isolate.dart';
+import 'package:refena_flutter/refena_flutter.dart';
+
+class _MemChatStorage extends ChatStorage {
+  Map<String, ChatPeer> storedPeers = {
+    '1E74CC39B18D8A86A2DB76EDA9CD925A54788AF28FA98A5A59B1423BB9704A57': const ChatPeer(
+      fingerprint: '1E74CC39B18D8A86A2DB76EDA9CD925A54788AF28FA98A5A59B1423BB9704A57',
+      alias: '不错的胡萝卜',
+      lastIp: '172.16.33.119',
+      trusted: true,
+    ),
+  };
+
+  @override
+  Future<Map<String, ChatPeer>> loadPeers() async => storedPeers;
+
+  @override
+  Future<void> savePeers(Map<String, ChatPeer> peers) async {
+    storedPeers = Map.of(peers);
+  }
+
+  @override
+  Future<List<ChatMessage>> loadMessages(String peerFingerprint) async => [];
+
+  @override
+  Future<void> saveMessages(String peerFingerprint, List<ChatMessage> messages) async {}
+}
+
+class _FakeNearbyService extends NearbyDevicesService {
+  _FakeNearbyService() : super(isolateController: _DummyIsolate(), favoriteService: _DummyFav(), discoveryLogs: _DummyLog());
+}
+
+class _DummyIsolate extends Fake implements IsolateController {}
+class _DummyFav extends Fake implements FavoritesService {}
+class _DummyLog extends Fake implements DiscoveryLogger {}
+
+class _NoopSmartScan extends StartSmartScan {
+  @override
+  Future<void> reduce() async {}
+}
+
+void main() {
+  testWidgets('clicking peer in ChatTab collapses rail to 60dp and opens conversation, with expand/collapse toggle', (tester) async {
+    tester.view.physicalSize = const Size(1125, 750);
+    tester.view.devicePixelRatio = 1.25;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final memStorage = _MemChatStorage();
+    final container = RefenaContainer(
+      overrides: [
+        chatProvider.overrideWithNotifier((ref) => ChatService(storage: memStorage)),
+        nearbyDevicesProvider.overrideWithInitialState(
+          notifier: (ref) => _FakeNearbyService(),
+          initialState: const NearbyDevicesState(
+            runningFavoriteScan: false,
+            runningIps: {},
+            devices: {},
+            signalingDevices: {},
+          ),
+        ),
+      ],
+    );
+    await container.notifier(chatProvider).initialize();
+
+    await tester.pumpWidget(
+      RefenaScope.withContainer(
+        container: container,
+        child: const MaterialApp(
+          home: Scaffold(
+            body: ChatTab(),
+          ),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 200));
+
+    // Before clicking: full peer list shown, no ChatConversationView yet
+    expect(find.byType(ChatConversationView), findsNothing);
+    expect(find.byTooltip('展开对话列表'), findsNothing);
+
+    // Click peer -> immediately collapses to 60dp icon strip and mounts ChatConversationView!
+    await tester.tap(find.text('不错的胡萝卜'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ChatConversationView), findsOneWidget);
+    expect(find.byTooltip('展开对话列表'), findsOneWidget);
+    expect(find.text('不'), findsOneWidget);
+
+    // Click expand toggle -> expands peer list alongside ChatConversationView
+    await tester.tap(find.byTooltip('展开对话列表'));
+    await tester.pumpAndSettle();
+
+    expect(find.byTooltip('收起对话列表'), findsOneWidget);
+    expect(find.byType(ChatConversationView), findsOneWidget);
+
+    // Click collapse chevron -> collapses back to 60dp icon strip
+    await tester.tap(find.byTooltip('收起对话列表'));
+    await tester.pumpAndSettle();
+
+    expect(find.byTooltip('展开对话列表'), findsOneWidget);
+
+    // Expand again, long-press peer to delete contact & history
+    await tester.tap(find.byTooltip('展开对话列表'));
+    await tester.pumpAndSettle();
+
+    await tester.longPress(find.text('不错的胡萝卜').first);
+    await tester.pumpAndSettle();
+    expect(find.text('删除该联系人及聊天记录'), findsOneWidget);
+
+    await tester.tap(find.text('删除该联系人及聊天记录'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('删除'));
+    await tester.pumpAndSettle();
+
+    expect(container.read(chatProvider).peers.containsKey('1E74CC39B18D8A86A2DB76EDA9CD925A54788AF28FA98A5A59B1423BB9704A57'), isFalse);
+  });
+
+  testWidgets('right-clicking received image ChatBubble opens context menu with copy, save, save-as, and delete', (tester) async {
+    late Directory tmpDir;
+    late File imgFile;
+    await tester.runAsync(() async {
+      tmpDir = await Directory.systemTemp.createTemp('linksend_bubble_test');
+      imgFile = File('${tmpDir.path}/sample.png');
+      await imgFile.writeAsBytes([
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+        0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+        0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+        0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+        0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41,
+        0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
+        0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00,
+        0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE,
+        0x42, 0x60, 0x82,
+      ]);
+    });
+    addTearDown(() async {
+      if (tmpDir.existsSync()) {
+        tmpDir.deleteSync(recursive: true);
+      }
+    });
+
+    var deletedCalled = false;
+    final msg = ChatMessage(
+      id: 'm1',
+      peerFingerprint: 'PEER1',
+      direction: ChatMessageDirection.received,
+      type: ChatMessageType.image,
+      fileName: 'sample.png',
+      filePath: imgFile.path,
+      fileSize: 67,
+      status: ChatMessageStatus.sent,
+      progress: 1.0,
+      createdAt: DateTime.now().toUtc(),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ChatBubble(
+            message: msg,
+            onDelete: ({required deleteLocalFile}) async {
+              deletedCalled = true;
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    await tester.tap(find.text('sample.png'), buttons: kSecondaryMouseButton);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.text('复制图片'), findsOneWidget);
+    expect(find.text('保存图片'), findsOneWidget);
+    expect(find.text('另存为...'), findsOneWidget);
+    expect(find.text('删除记录'), findsOneWidget);
+
+    await tester.tap(find.text('删除记录'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(deletedCalled, isTrue);
+  });
+
+  testWidgets('ChatTab omits main-screen autostart toggle, and AboutPage/PrivacyPolicyPage/DonationPage render LinkSend info and QR', (tester) async {
+    tester.view.physicalSize = const Size(1125, 750);
+    tester.view.devicePixelRatio = 1.25;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final memStorage = _MemChatStorage();
+    final container = RefenaContainer(
+      overrides: [
+        chatProvider.overrideWithNotifier((ref) => ChatService(storage: memStorage)),
+        nearbyDevicesProvider.overrideWithInitialState(
+          notifier: (ref) => _FakeNearbyService(),
+          initialState: const NearbyDevicesState(
+            runningFavoriteScan: false,
+            runningIps: {},
+            devices: {},
+            signalingDevices: {},
+          ),
+        ),
+      ],
+    );
+
+    await tester.pumpWidget(
+      RefenaScope.withContainer(
+        container: container,
+        child: const MaterialApp(
+          home: Scaffold(body: ChatTab()),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    // Main screen must not show autostart switch/icon anymore
+    expect(find.text('开机自动启动'), findsNothing);
+    expect(find.byIcon(Icons.power_settings_new_rounded), findsNothing);
+
+    // Verify AboutPage
+    await tester.pumpWidget(
+      RefenaScope.withContainer(
+        container: container,
+        child: const MaterialApp(home: AboutPage()),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('关于 LinkSend'), findsOneWidget);
+    expect(find.textContaining('LinkSend Project · Luke'), findsOneWidget);
+
+    // Verify PrivacyPolicyPage
+    await tester.pumpWidget(
+      const MaterialApp(home: PrivacyPolicyPage()),
+    );
+    await tester.pump();
+    expect(find.text('隐私政策与安全说明'), findsOneWidget);
+
+    // Verify DonationPage with WeChat QR image
+    await tester.pumpWidget(
+      const MaterialApp(home: DonationPage()),
+    );
+    await tester.pump();
+    expect(find.text('支持 LinkSend'), findsOneWidget);
+    expect(find.text('微信扫一扫 · 赞赏支持开发者'), findsOneWidget);
+  });
+}
