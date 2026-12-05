@@ -349,9 +349,45 @@ class ChatBubble extends StatelessWidget {
     }
   }
 
+  static Future<String> _sniffImageExtension(String path) async {
+    try {
+      final header = await File(path).openRead(0, 12).fold<List<int>>(<int>[], (acc, chunk) => acc..addAll(chunk));
+      if (header.length >= 8 && header[0] == 0x89 && header[1] == 0x50 && header[2] == 0x4E && header[3] == 0x47) {
+        return '.png';
+      }
+      if (header.length >= 3 && header[0] == 0xFF && header[1] == 0xD8 && header[2] == 0xFF) {
+        return '.jpg';
+      }
+      if (header.length >= 12 &&
+          header[0] == 0x52 &&
+          header[1] == 0x49 &&
+          header[2] == 0x46 &&
+          header[3] == 0x46 &&
+          header[8] == 0x57 &&
+          header[9] == 0x45 &&
+          header[10] == 0x42 &&
+          header[11] == 0x50) {
+        return '.webp';
+      }
+      if (header.length >= 4 && header[0] == 0x47 && header[1] == 0x49 && header[2] == 0x46 && header[3] == 0x38) {
+        return '.gif';
+      }
+    } catch (_) {}
+    return '.jpg';
+  }
+
   Future<void> _quickSaveCopy(BuildContext context, String sourcePath) async {
     try {
-      final fileName = message.fileName != null ? p.basename(message.fileName!) : p.basename(sourcePath);
+      var fileName = message.fileName != null ? p.basename(message.fileName!) : p.basename(sourcePath);
+      if (p.extension(fileName).isEmpty) {
+        final srcExt = p.extension(sourcePath);
+        final fallbackExt = srcExt.isNotEmpty
+            ? srcExt
+            : (message.type == ChatMessageType.image ? await _sniffImageExtension(sourcePath) : '');
+        if (fallbackExt.isNotEmpty) {
+          fileName = '$fileName$fallbackExt';
+        }
+      }
       Directory targetDir;
       if (Platform.isWindows) {
         final userProfile = Platform.environment['USERPROFILE'];
@@ -406,25 +442,70 @@ class ChatBubble extends StatelessWidget {
 
   Future<void> _saveFileAs(BuildContext context, String sourcePath) async {
     try {
-      final suggested = message.fileName != null ? p.basename(message.fileName!) : p.basename(sourcePath);
-      final ext = p.extension(suggested).replaceFirst('.', '');
+      var suggested = message.fileName != null ? p.basename(message.fileName!) : p.basename(sourcePath);
+      var defaultExt = p.extension(suggested);
+      if (defaultExt.isEmpty) {
+        defaultExt = p.extension(sourcePath);
+      }
+      if (defaultExt.isEmpty && message.type == ChatMessageType.image) {
+        defaultExt = await _sniffImageExtension(sourcePath);
+      }
+      if (p.extension(suggested).isEmpty && defaultExt.isNotEmpty) {
+        suggested = '$suggested$defaultExt';
+      }
+      final extNoDot = defaultExt.replaceFirst('.', '');
       final loc = await getSaveLocation(
         suggestedName: suggested,
-        acceptedTypeGroups: ext.isNotEmpty
+        acceptedTypeGroups: extNoDot.isNotEmpty
             ? [
                 XTypeGroup(
-                  label: ext.toUpperCase(),
-                  extensions: [ext],
+                  label: '${extNoDot.toUpperCase()} 文件 (*.$extNoDot)',
+                  extensions: [extNoDot],
                 ),
               ]
             : const [],
       );
       if (loc == null || loc.path.isEmpty) return;
-      if (!p.equals(p.normalize(sourcePath), p.normalize(loc.path))) {
-        await File(sourcePath).copy(loc.path);
+
+      final savePath = resolveSaveAsDestinationPath(
+        chosenPath: loc.path,
+        defaultExtension: defaultExt,
+      );
+
+      if (!p.equals(p.normalize(loc.path), p.normalize(savePath)) &&
+          !p.equals(p.normalize(sourcePath), p.normalize(savePath)) &&
+          await File(savePath).exists()) {
+        if (!context.mounted) return;
+        final overwrite = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('确认覆盖文件'),
+            content: Text('目标位置已存在「${p.basename(savePath)}」，是否替换现有文件？'),
+            actions: [
+              TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('取消')),
+              FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('替换')),
+            ],
+          ),
+        );
+        if (overwrite != true) return;
+      }
+
+      if (!p.equals(p.normalize(sourcePath), p.normalize(savePath))) {
+        if (message.type == ChatMessageType.image &&
+            p.extension(savePath).toLowerCase() == '.png' &&
+            defaultExt.toLowerCase() != '.png') {
+          final pngBytes = await _ensurePngBytes(sourcePath);
+          if (pngBytes != null) {
+            await File(savePath).writeAsBytes(pngBytes, flush: true);
+          } else {
+            await File(sourcePath).copy(savePath);
+          }
+        } else {
+          await File(sourcePath).copy(savePath);
+        }
       }
       if (context.mounted) {
-        context.showSnackBar('已另存至：${loc.path}');
+        context.showSnackBar('已另存至：$savePath');
       }
     } catch (e) {
       if (context.mounted) {
@@ -839,4 +920,25 @@ class ChatBubble extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Ensures paths returned by native desktop Save-As dialogs keep [defaultExtension]
+/// when the user enters a custom name without typing an extension (e.g. `水平仪` -> `水平仪.jpg`).
+String resolveSaveAsDestinationPath({
+  required String chosenPath,
+  required String defaultExtension,
+}) {
+  final trimmed = chosenPath.trim();
+  if (trimmed.isEmpty) return trimmed;
+  var normExt = defaultExtension.trim();
+  if (normExt.isEmpty) return trimmed;
+  if (!normExt.startsWith('.')) {
+    normExt = '.$normExt';
+  }
+  final currentExt = p.extension(trimmed);
+  if (currentExt.isEmpty || currentExt == '.') {
+    final base = trimmed.endsWith('.') ? trimmed.substring(0, trimmed.length - 1) : trimmed;
+    return '$base$normExt';
+  }
+  return trimmed;
 }

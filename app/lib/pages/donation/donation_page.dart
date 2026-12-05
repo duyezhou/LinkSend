@@ -70,11 +70,17 @@ class DonationPage extends StatelessWidget {
           XTypeGroup(label: 'JPEG 图片', extensions: ['jpg', 'jpeg']),
         ],
       );
-      if (loc == null) return;
+      if (loc == null || loc.path.isEmpty) return;
+      var savePath = loc.path.trim();
+      final curExt = p.extension(savePath);
+      if (curExt.isEmpty || curExt == '.') {
+        final base = savePath.endsWith('.') ? savePath.substring(0, savePath.length - 1) : savePath;
+        savePath = '$base.jpg';
+      }
       final bytes = await _loadQrBytes();
-      await File(loc.path).writeAsBytes(bytes, flush: true);
+      await File(savePath).writeAsBytes(bytes, flush: true);
       if (context.mounted) {
-        context.showSnackBar('收款码已另存为：${loc.path}');
+        context.showSnackBar('收款码已另存为：$savePath');
       }
     } catch (e) {
       if (context.mounted) {

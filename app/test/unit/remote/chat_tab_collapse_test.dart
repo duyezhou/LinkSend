@@ -265,4 +265,23 @@ void main() {
     expect(find.text('支持 LinkSend'), findsOneWidget);
     expect(find.text('微信扫一扫 · 赞赏支持开发者'), findsOneWidget);
   });
+
+  test('resolveSaveAsDestinationPath appends original extension when user renames without suffix', () {
+    expect(
+      resolveSaveAsDestinationPath(chosenPath: r'D:\报销\水平仪', defaultExtension: '.jpg'),
+      equals(r'D:\报销\水平仪.jpg'),
+    );
+    expect(
+      resolveSaveAsDestinationPath(chosenPath: r'D:\报销\水平仪.', defaultExtension: 'jpg'),
+      equals(r'D:\报销\水平仪.jpg'),
+    );
+    expect(
+      resolveSaveAsDestinationPath(chosenPath: r'D:\报销\水平仪.jpg', defaultExtension: '.jpg'),
+      equals(r'D:\报销\水平仪.jpg'),
+    );
+    expect(
+      resolveSaveAsDestinationPath(chosenPath: r'D:\报销\水平仪.png', defaultExtension: '.jpg'),
+      equals(r'D:\报销\水平仪.png'),
+    );
+  });
 }
