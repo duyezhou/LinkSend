@@ -28,7 +28,7 @@ Section "Install"
   File /r "D:\UniDesk\app\build\windows\x64\runner\Release\*"
 
   WriteRegStr HKCU "Software\LinkSend" "Install_Dir" "$INSTDIR"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "LinkSend" '"$INSTDIR\LinkSend.exe"'
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "LinkSend" '"$INSTDIR\LinkSend.exe" --hidden'
   WriteUninstaller "$INSTDIR\Uninstall.exe"
 
   CreateDirectory "$SMPROGRAMS\LinkSend"

@@ -12,15 +12,17 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
       ::CreateMutexW(nullptr, TRUE, L"Local\\LinkSend_SingleInstance_Mutex");
   if (single_instance_mutex != nullptr &&
       ::GetLastError() == ERROR_ALREADY_EXISTS) {
-    HWND existing =
-        ::FindWindowW(L"FLUTTER_RUNNER_WIN32_WINDOW", L"LinkSend");
-    if (existing != nullptr) {
-      if (::IsIconic(existing)) {
-        ::ShowWindow(existing, SW_RESTORE);
-      } else {
-        ::ShowWindow(existing, SW_SHOW);
+    if (command_line == nullptr || wcsstr(command_line, L"--hidden") == nullptr) {
+      HWND existing =
+          ::FindWindowW(L"FLUTTER_RUNNER_WIN32_WINDOW", L"LinkSend");
+      if (existing != nullptr) {
+        if (::IsIconic(existing)) {
+          ::ShowWindow(existing, SW_RESTORE);
+        } else {
+          ::ShowWindow(existing, SW_SHOW);
+        }
+        ::SetForegroundWindow(existing);
       }
-      ::SetForegroundWindow(existing);
     }
     ::CloseHandle(single_instance_mutex);
     return EXIT_SUCCESS;

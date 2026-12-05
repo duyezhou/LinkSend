@@ -206,18 +206,15 @@ class PersistenceService {
       await prefs.remove(launchMinimizedLegacyKey);
     }
 
-    // Ensure fresh desktop installations (and v2 upgrade) default to launch-at-startup + minimize-to-tray on close.
-    const desktopDefaultsKey = 'ls_linksend_desktop_defaults_v2';
+    // Ensure fresh desktop installations (and v3 upgrade) default to silent tray launch-at-startup (--hidden) + minimize-to-tray on close.
+    const desktopDefaultsKey = 'ls_linksend_desktop_defaults_v3';
     if (checkPlatformIsDesktop() && prefs.getBool(desktopDefaultsKey) != true) {
       await prefs.setBool(desktopDefaultsKey, true);
       await prefs.setBool(_minimizeToTray, true);
       final isFlutterTest = Platform.environment.containsKey('FLUTTER_TEST') ||
           Platform.resolvedExecutable.toLowerCase().contains('flutter_tester');
       if (!isFlutterTest) {
-        final alreadyEnabled = await isAutoStartEnabled();
-        if (!alreadyEnabled) {
-          await enableAutoStart(startHidden: false);
-        }
+        await enableAutoStart(startHidden: true);
       }
     }
 

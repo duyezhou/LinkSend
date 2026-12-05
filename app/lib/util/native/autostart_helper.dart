@@ -118,7 +118,10 @@ Future<bool> isAutoStartHidden() async {
     case TargetPlatform.windows:
       final val = _getWindowsRegistryKey().getStringValue(_windowsRegistryKeyValue) ??
           _getWindowsRegistryKey().getStringValue('LocalSend');
-      return val?.contains(startHiddenFlag) ?? false;
+      if (val == null) {
+        return true;
+      }
+      return val.contains(startHiddenFlag);
     default:
       return false;
   }
