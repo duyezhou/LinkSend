@@ -139,9 +139,16 @@ class DiscoveryService {
     }
   }
 
+  Future<RsDiscovery?> _waitForDiscovery() async {
+    for (var i = 0; i < 20 && _discovery == null; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    return _discovery;
+  }
+
   /// Sends an announcement which triggers a response on every LocalSend member of the network.
   Future<void> sendAnnouncement() async {
-    final discovery = _discovery;
+    final discovery = await _waitForDiscovery();
     if (discovery == null) {
       _logger.info('Discovery is not running, skipping announcement');
       return;
@@ -156,7 +163,7 @@ class DiscoveryService {
   /// Found devices arrive on the [startListener] stream; this method returns
   /// once the whole scan has finished.
   Future<void> scanSubnet({required String networkInterface, required int port, required bool https}) async {
-    final discovery = _discovery;
+    final discovery = await _waitForDiscovery();
     if (discovery == null) {
       _logger.info('Discovery is not running, skipping subnet scan');
       return;
@@ -182,7 +189,7 @@ class DiscoveryService {
     required bool https,
     required Duration grace,
   }) async {
-    final discovery = _discovery;
+    final discovery = await _waitForDiscovery();
     if (discovery == null) {
       _logger.info('Discovery is not running, skipping staged discovery');
       return;

@@ -11,6 +11,7 @@ import android.database.Cursor
 import android.media.MediaScannerConnection
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Environment
 import android.provider.DocumentsContract
@@ -50,6 +51,35 @@ class MainActivity : FlutterActivity() {
     private var pendingProjectionResult: MethodChannel.Result? = null
     private var pendingMediaPermResult: MethodChannel.Result? = null
     private val remoteMediaHelper by lazy { RemoteMediaHelper(applicationContext) }
+    private var multicastLock: WifiManager.MulticastLock? = null
+
+    private fun ensureMulticastLock() {
+        try {
+            if (multicastLock == null) {
+                val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                multicastLock = wm?.createMulticastLock("LinkSendMulticastLock")?.apply {
+                    setReferenceCounted(false)
+                }
+            }
+            if (multicastLock?.isHeld == false) {
+                multicastLock?.acquire()
+            }
+        } catch (_: Throwable) {}
+    }
+
+    override fun onResume() {
+        super.onResume()
+        ensureMulticastLock()
+    }
+
+    override fun onDestroy() {
+        try {
+            if (multicastLock?.isHeld == true) {
+                multicastLock?.release()
+            }
+        } catch (_: Throwable) {}
+        super.onDestroy()
+    }
 
     /// share_handler drops share intents arriving via onNewIntent while the Dart side
     /// is not subscribed to its media stream yet, which happens when this singleTask
@@ -90,6 +120,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        ensureMulticastLock()
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             CHANNEL

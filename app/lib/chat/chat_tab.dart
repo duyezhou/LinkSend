@@ -7,6 +7,7 @@ import 'package:localsend_app/chat/chat_models.dart';
 import 'package:localsend_app/chat/chat_provider.dart';
 import 'package:localsend_app/gen/assets.gen.dart';
 import 'package:localsend_app/pages/home_page.dart';
+import 'package:localsend_app/provider/animation_provider.dart';
 import 'package:localsend_app/provider/network/nearby_devices_provider.dart';
 import 'package:localsend_app/provider/network/scan_facade.dart';
 import 'package:localsend_app/remote/remote_provider.dart';
@@ -28,6 +29,7 @@ class ChatTab extends StatefulWidget {
 class _ChatTabState extends State<ChatTab> with Refena {
   String _selectedGroupFilter = '__ALL__';
   bool _sidebarExpanded = false;
+  Timer? _presenceHeartbeatTimer;
 
   @override
   void initState() {
@@ -37,7 +39,32 @@ class _ChatTabState extends State<ChatTab> with Refena {
       try {
         await ref.global.dispatchAsync(StartSmartScan());
       } catch (_) {}
+
+      final isTest = Platform.environment.containsKey('FLUTTER_TEST') ||
+          Platform.resolvedExecutable.toLowerCase().contains('flutter_tester');
+      if (!isTest && mounted) {
+        _presenceHeartbeatTimer = Timer.periodic(const Duration(seconds: 25), (_) {
+          if (!mounted) return;
+          try {
+            if (ref.read(sleepProvider)) return;
+            final peers = ref.read(chatProvider).peers;
+            final online = ref.read(nearbyDevicesProvider).devices;
+            final hasOfflinePaired = peers.values.any((p) => p.trusted && !online.containsKey(p.fingerprint));
+            if (online.isEmpty || hasOfflinePaired) {
+              ref.global.dispatchAsync(StartSmartScan()); // ignore: discarded_futures
+            } else {
+              ref.redux(nearbyDevicesProvider).dispatch(StartMulticastScan());
+            }
+          } catch (_) {}
+        });
+      }
     });
+  }
+
+  @override
+  void dispose() {
+    _presenceHeartbeatTimer?.cancel();
+    super.dispose();
   }
 
   Future<void> _showPeerContextMenu(BuildContext context, _PeerListItem item, {Offset? globalPos}) async {

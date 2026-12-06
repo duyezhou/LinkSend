@@ -40,7 +40,7 @@ Section "Install"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\LinkSend" "DisplayIcon" "$INSTDIR\LinkSend.exe"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\LinkSend" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\LinkSend" "Publisher" "LinkSend"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\LinkSend" "DisplayVersion" "2.0.0"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\LinkSend" "DisplayVersion" "2.0.1"
 SectionEnd
 
 Section "Uninstall"

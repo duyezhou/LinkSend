@@ -16,6 +16,7 @@ import 'package:localsend_app/widget/watcher/shortcut_watcher.dart';
 import 'package:localsend_app/widget/watcher/tray_watcher.dart';
 import 'package:localsend_app/widget/watcher/window_brightness_watcher.dart';
 import 'package:localsend_app/widget/watcher/window_watcher.dart';
+import 'package:localsend_app/provider/network/scan_facade.dart';
 import 'package:localsend_isolates/isolate.dart';
 import 'package:refena_flutter/addons.dart';
 import 'package:refena_flutter/refena_flutter.dart';
@@ -67,10 +68,13 @@ class LocalSendApp extends StatelessWidget {
                   // The OS may have invalidated the sockets of the suspended app without any error ever reaching the accept loop.
                   // ignore: discarded_futures
                   ref.notifier(serverProvider).ensureRunning();
-                }
-                if (checkPlatform([TargetPlatform.iOS])) {
-                  // The multicast sockets die the same silent way but cannot be probed, so always rebind them.
+                  // Multicast sockets on both iOS and Android can silently lose interface bindings across Doze / Wi-Fi roam.
                   ref.redux(parentIsolateProvider).dispatch(IsolateDiscoveryRestartAction());
+                  Future<void>.delayed(const Duration(milliseconds: 500), () {
+                    try {
+                      ref.global.dispatchAsync(StartSmartScan()); // ignore: discarded_futures
+                    } catch (_) {}
+                  });
                 }
                 break;
               case AppLifecycleState.detached:

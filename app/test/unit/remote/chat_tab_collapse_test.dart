@@ -284,4 +284,20 @@ void main() {
       equals(r'D:\报销\水平仪.png'),
     );
   });
+
+  test('buildSmartSubnetTargets excludes Tailscale CGNAT, prioritizes peer /24 in Wave 1, and expands /20 in Wave 2', () {
+    expect(isBroadcastableLanIpv4('100.70.63.24'), isFalse);
+    expect(isBroadcastableLanIpv4('198.18.0.1'), isFalse);
+    expect(isBroadcastableLanIpv4('172.16.32.37'), isTrue);
+
+    final targets = buildSmartSubnetTargets(
+      localIps: ['172.16.32.37', '100.70.63.24'],
+      knownPeerIps: ['172.16.33.119'],
+    );
+
+    expect(targets.wave1Subnets, equals(['172.16.32.37', '172.16.33.1']));
+    expect(targets.wave2WideSubnets.length, equals(14)); // 32..47 = 16 blocks minus .32 and .33 already in wave1
+    expect(targets.wave2WideSubnets.first, equals('172.16.34.1'));
+    expect(targets.wave2WideSubnets.last, equals('172.16.47.1'));
+  });
 }

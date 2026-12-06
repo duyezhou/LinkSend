@@ -218,6 +218,16 @@ class PersistenceService {
       }
     }
 
+    // Upgrade legacy 500ms discovery timeout to 1500ms once so multi-AP / hotel Wi-Fi TLS handshakes do not time out.
+    const timeoutUpgradeKey = 'ls_linksend_discovery_timeout_v1';
+    if (prefs.getBool(timeoutUpgradeKey) != true) {
+      await prefs.setBool(timeoutUpgradeKey, true);
+      final curTimeout = prefs.getInt(_timeoutKey);
+      if (curTimeout == null || curTimeout < 1500) {
+        await prefs.setInt(_timeoutKey, 1500);
+      }
+    }
+
     return PersistenceService._(prefs, isFirstAppStart);
   }
 

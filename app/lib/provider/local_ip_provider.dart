@@ -1,11 +1,15 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:collection/collection.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:localsend_app/model/state/network_state.dart';
+import 'package:localsend_app/provider/network/scan_facade.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
+import 'package:localsend_app/remote/remote_provider.dart';
 import 'package:localsend_app/util/native/platform_check.dart';
+import 'package:localsend_isolates/isolate.dart';
 import 'package:localsend_isolates/util/network_interfaces.dart';
 import 'package:logging/logging.dart';
 import 'package:network_info_plus/network_info_plus.dart' as plugin;
@@ -15,16 +19,19 @@ final _logger = Logger('NetworkInfo');
 
 final localIpProvider = ReduxProvider<LocalIpService, NetworkState>((ref) {
   return LocalIpService(
+    ref,
     ref.notifier(settingsProvider),
   );
 });
 
 StreamSubscription? _subscription;
+Timer? _pollTimer;
 
 class LocalIpService extends ReduxNotifier<NetworkState> {
+  final Ref _ref;
   final SettingsService _settingsService;
 
-  LocalIpService(this._settingsService);
+  LocalIpService(this._ref, this._settingsService);
 
   @override
   NetworkState init() {
@@ -38,20 +45,28 @@ class LocalIpService extends ReduxNotifier<NetworkState> {
   get initialAction => InitLocalIpAction();
 }
 
-/// Fetches the local IP address and registers a listener to update the IP address
+/// Fetches the local IP address and registers listeners + periodic self-healing poll
+/// (crucial on Windows when LinkSend starts `--hidden` at boot before Wi-Fi obtains an IP).
 class InitLocalIpAction extends ReduxAction<LocalIpService, NetworkState> {
   @override
   NetworkState reduce() {
     if (!kIsWeb) {
       // ignore: discarded_futures
       _subscription?.cancel();
+      _pollTimer?.cancel();
 
-      if (checkPlatform([TargetPlatform.windows])) {
-        // https://github.com/localsend/localsend/issues/12
-        // https://github.com/localsend/localsend/issues/78
-      } else {
+      final isTest = Platform.environment.containsKey('FLUTTER_TEST') ||
+          Platform.resolvedExecutable.toLowerCase().contains('flutter_tester');
+
+      if (!checkPlatform([TargetPlatform.windows]) && !isTest) {
         _subscription = Connectivity().onConnectivityChanged.listen((_) async {
-          await dispatchAsync(FetchLocalIpAction());
+          await dispatchAsync(FetchLocalIpAction(rebindOnChange: true));
+        });
+      }
+
+      if (!isTest) {
+        _pollTimer = Timer.periodic(const Duration(seconds: 12), (_) {
+          dispatchAsync(FetchLocalIpAction(rebindOnChange: true)); // ignore: discarded_futures
         });
       }
     }
@@ -67,13 +82,40 @@ class InitLocalIpAction extends ReduxAction<LocalIpService, NetworkState> {
 }
 
 class FetchLocalIpAction extends AsyncReduxAction<LocalIpService, NetworkState> {
+  final bool rebindOnChange;
+
+  FetchLocalIpAction({this.rebindOnChange = false});
+
   @override
   Future<NetworkState> reduce() async {
+    final prevIps = state.localIps;
+    final wasInitialized = state.initialized;
+    final nextIps = await _getIp(
+      whitelist: notifier._settingsService.state.networkWhitelist,
+      blacklist: notifier._settingsService.state.networkBlacklist,
+    );
+
+    if (rebindOnChange && wasInitialized && !const ListEquality<String>().equals(prevIps, nextIps)) {
+      _logger.info('Local IPs changed ($prevIps -> $nextIps); restarting multicast discovery & refreshing capabilities');
+      try {
+        notifier._ref.redux(parentIsolateProvider).dispatch(IsolateDiscoveryRestartAction());
+      } catch (e) {
+        _logger.warning('Failed to restart discovery isolate on IP change', e);
+      }
+      try {
+        unawaited(notifier._ref.notifier(remoteProvider).refreshCapabilities());
+      } catch (_) {}
+      if (nextIps.isNotEmpty) {
+        Future<void>.delayed(const Duration(milliseconds: 700), () {
+          try {
+            notifier._ref.global.dispatchAsync(StartSmartScan()); // ignore: discarded_futures
+          } catch (_) {}
+        });
+      }
+    }
+
     return NetworkState(
-      localIps: await _getIp(
-        whitelist: notifier._settingsService.state.networkWhitelist,
-        blacklist: notifier._settingsService.state.networkBlacklist,
-      ),
+      localIps: nextIps,
       initialized: true,
     );
   }
@@ -102,36 +144,47 @@ Future<List<String>> _getIp({
           .toList();
 
   final addresses = rankIpAddresses(nativeResult, ip);
-  _logger.info('Network state: $addresses');
   return addresses;
 }
 
 List<String> rankIpAddresses(List<String> nativeResult, String? thirdPartyResult) {
   if (thirdPartyResult == null) {
-    // only take the list
     return nativeResult._rankIpAddresses(null);
   } else if (nativeResult.isEmpty) {
-    // only take the first IP from third party library
     return [thirdPartyResult];
   } else if (thirdPartyResult.endsWith('.1')) {
-    // merge
     return {thirdPartyResult, ...nativeResult}.toList()._rankIpAddresses(null);
   } else {
-    // merge but prefer result from third party library
     return {thirdPartyResult, ...nativeResult}.toList()._rankIpAddresses(thirdPartyResult);
   }
 }
 
-/// Sorts Ip addresses with first being the most likely primary local address
-/// Currently,
-/// - sorts ending with ".1" last
-/// - primary is always first
+bool _isCgnatOrFakeTunIp(String ip) {
+  if (ip.startsWith('198.18.') || ip.startsWith('198.19.') || ip.startsWith('169.254.')) {
+    return true;
+  }
+  final parts = ip.split('.');
+  if (parts.length == 4 && parts[0] == '100') {
+    final second = int.tryParse(parts[1]) ?? -1;
+    if (second >= 64 && second <= 127) {
+      return true; // Tailscale / Carrier-Grade NAT (/32 tunnel)
+    }
+  }
+  return false;
+}
+
 extension ListIpExt on List<String> {
   List<String> _rankIpAddresses(String? primary) {
     return sorted((a, b) {
-      int scoreA = a == primary ? 10 : (a.endsWith('.1') ? 0 : 1);
-      int scoreB = b == primary ? 10 : (b.endsWith('.1') ? 0 : 1);
-      return scoreB.compareTo(scoreA);
+      int score(String addr) {
+        if (addr == primary && !_isCgnatOrFakeTunIp(addr)) return 20;
+        if (_isCgnatOrFakeTunIp(addr)) return -5;
+        if (addr.endsWith('.1')) return 0;
+        if (addr.startsWith('192.168.') || addr.startsWith('172.') || addr.startsWith('10.')) return 5;
+        return 1;
+      }
+
+      return score(b).compareTo(score(a));
     });
   }
 }

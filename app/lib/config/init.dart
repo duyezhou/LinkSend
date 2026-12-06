@@ -20,6 +20,7 @@ import 'package:localsend_app/provider/animation_provider.dart';
 import 'package:localsend_app/provider/app_arguments_provider.dart';
 import 'package:localsend_app/provider/device_info_provider.dart';
 import 'package:localsend_app/provider/network/nearby_devices_provider.dart';
+import 'package:localsend_app/provider/network/scan_facade.dart';
 import 'package:localsend_app/provider/network/server/server_provider.dart';
 import 'package:localsend_app/provider/network/webrtc/signaling_provider.dart';
 import 'package:localsend_app/provider/persistence_provider.dart';
@@ -271,6 +272,11 @@ Future<void> postInit(BuildContext context, Ref ref, bool appStart) async {
 
   try {
     ref.redux(nearbyDevicesProvider).dispatchAsync(StartDiscoveryListener()); // ignore: unawaited_futures
+    Future<void>.delayed(const Duration(milliseconds: 400), () {
+      try {
+        ref.global.dispatchAsync(StartSmartScan()); // ignore: discarded_futures
+      } catch (_) {}
+    });
   } catch (e) {
     _logger.warning('Starting discovery listener failed', e);
   }
