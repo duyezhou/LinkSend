@@ -42,8 +42,23 @@ class _ChatConversationViewState extends State<ChatConversationView> with Refena
   final _textController = TextEditingController();
   final _scrollController = ScrollController();
   final _focusNode = FocusNode();
+  String? _lastNewestMessageId;
   int _lastMessageCount = 0;
   bool _launchingRemote = false;
+
+  @override
+  void didUpdateWidget(covariant ChatConversationView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.peerFingerprint != widget.peerFingerprint) {
+      _lastNewestMessageId = null;
+      _lastMessageCount = 0;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_scrollController.hasClients) {
+          _scrollController.jumpTo(0);
+        }
+      });
+    }
+  }
 
   @override
   void dispose() {
@@ -53,13 +68,16 @@ class _ChatConversationViewState extends State<ChatConversationView> with Refena
     super.dispose();
   }
 
-  void _scrollToBottom() {
+  void _scrollToBottom({bool immediate = false}) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_scrollController.hasClients) {
+      if (!_scrollController.hasClients) return;
+      if (immediate || _scrollController.offset > 600) {
+        _scrollController.jumpTo(0);
+      } else {
         unawaited(
           _scrollController.animateTo(
-            _scrollController.position.maxScrollExtent,
-            duration: const Duration(milliseconds: 200),
+            0,
+            duration: const Duration(milliseconds: 180),
             curve: Curves.easeOut,
           ),
         );
@@ -271,9 +289,14 @@ class _ChatConversationViewState extends State<ChatConversationView> with Refena
     final peer = chatState.peers[widget.peerFingerprint];
     final messages = chatState.messagesByPeer[widget.peerFingerprint] ?? const <ChatMessage>[];
 
-    if (messages.length != _lastMessageCount) {
+    final newestId = messages.isNotEmpty ? messages.last.id : null;
+    if (newestId != _lastNewestMessageId || messages.length != _lastMessageCount) {
+      final isInitialOpen = _lastMessageCount == 0 && _lastNewestMessageId == null;
+      _lastNewestMessageId = newestId;
       _lastMessageCount = messages.length;
-      _scrollToBottom();
+      if (!isInitialOpen) {
+        _scrollToBottom();
+      }
     }
 
     final alias = onlineDevice?.alias ?? peer?.alias ?? '未知设备';
@@ -529,22 +552,28 @@ class _ChatConversationViewState extends State<ChatConversationView> with Refena
                       ),
                     ),
                   )
-                : ListView.builder(
-                    controller: _scrollController,
-                    padding: const EdgeInsets.symmetric(vertical: 10),
-                    itemCount: messages.length,
-                    itemBuilder: (context, index) {
-                      final msg = messages[index];
-                      return ChatBubble(
-                        message: msg,
-                        onRetry: onlineDevice != null ? () => ref.notifier(chatProvider).retryMessage(target: onlineDevice, message: msg) : null,
-                        onDelete: ({required deleteLocalFile}) => ref.notifier(chatProvider).deleteMessage(
-                              peerFingerprint: widget.peerFingerprint,
-                              messageId: msg.id,
-                              deleteLocalFile: deleteLocalFile,
-                            ),
-                      );
-                    },
+                : Align(
+                    alignment: Alignment.topCenter,
+                    child: ListView.builder(
+                      controller: _scrollController,
+                      reverse: true,
+                      shrinkWrap: messages.length <= 8,
+                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      itemCount: messages.length,
+                      itemBuilder: (context, index) {
+                        final msg = messages[messages.length - 1 - index];
+                        return ChatBubble(
+                          key: ValueKey(msg.id),
+                          message: msg,
+                          onRetry: onlineDevice != null ? () => ref.notifier(chatProvider).retryMessage(target: onlineDevice, message: msg) : null,
+                          onDelete: ({required deleteLocalFile}) => ref.notifier(chatProvider).deleteMessage(
+                                peerFingerprint: widget.peerFingerprint,
+                                messageId: msg.id,
+                                deleteLocalFile: deleteLocalFile,
+                              ),
+                        );
+                      },
+                    ),
                   ),
           ),
 

@@ -38,11 +38,15 @@ class _MemChatStorage extends ChatStorage {
     storedPeers = Map.of(peers);
   }
 
-  @override
-  Future<List<ChatMessage>> loadMessages(String peerFingerprint) async => [];
+  Map<String, List<ChatMessage>> storedMessages = {};
 
   @override
-  Future<void> saveMessages(String peerFingerprint, List<ChatMessage> messages) async {}
+  Future<List<ChatMessage>> loadMessages(String peerFingerprint) async => storedMessages[peerFingerprint] ?? [];
+
+  @override
+  Future<void> saveMessages(String peerFingerprint, List<ChatMessage> messages) async {
+    storedMessages[peerFingerprint] = List.of(messages);
+  }
 }
 
 class _FakeNearbyService extends NearbyDevicesService {
@@ -299,5 +303,62 @@ void main() {
     expect(targets.wave2WideSubnets.length, equals(14)); // 32..47 = 16 blocks minus .32 and .33 already in wave1
     expect(targets.wave2WideSubnets.first, equals('172.16.34.1'));
     expect(targets.wave2WideSubnets.last, equals('172.16.47.1'));
+  });
+
+  testWidgets('opening ChatConversationView with 35 long/mixed messages immediately displays the latest message at bottom', (tester) async {
+    tester.view.physicalSize = const Size(900, 600);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    const peerFp = '1E74CC39B18D8A86A2DB76EDA9CD925A54788AF28FA98A5A59B1423BB9704A57';
+    final memStorage = _MemChatStorage();
+    memStorage.storedMessages[peerFp] = List.generate(
+      35,
+      (i) => ChatMessage(
+        id: 'msg_$i',
+        peerFingerprint: peerFp,
+        direction: i.isEven ? ChatMessageDirection.received : ChatMessageDirection.sent,
+        type: ChatMessageType.text,
+        text: '历史消息内容编号 #$i — ${List.filled((i % 4) + 1, '测试多行高度文本段落').join(' ')}',
+        status: ChatMessageStatus.sent,
+        progress: 1.0,
+        createdAt: DateTime.utc(2026, 12, 6, 9, i),
+      ),
+    );
+
+    final container = RefenaContainer(
+      overrides: [
+        chatProvider.overrideWithNotifier((ref) => ChatService(storage: memStorage)),
+        nearbyDevicesProvider.overrideWithInitialState(
+          notifier: (ref) => _FakeNearbyService(),
+          initialState: const NearbyDevicesState(
+            runningFavoriteScan: false,
+            runningIps: {},
+            devices: {},
+            signalingDevices: {},
+          ),
+        ),
+      ],
+    );
+
+    await container.notifier(chatProvider).initialize();
+    await container.notifier(chatProvider).selectPeer(peerFp);
+
+    await tester.pumpWidget(
+      RefenaScope.withContainer(
+        container: container,
+        child: const MaterialApp(
+          home: Scaffold(
+            body: ChatConversationView(peerFingerprint: peerFp),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    // Newest message (#34) MUST be immediately visible at the bottom on the very first frame, while #0 is off-screen above
+    expect(find.textContaining('历史消息内容编号 #34'), findsOneWidget);
+    expect(find.textContaining('历史消息内容编号 #0 —'), findsNothing);
   });
 }
