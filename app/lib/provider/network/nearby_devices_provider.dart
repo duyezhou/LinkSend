@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:collection/collection.dart';
+import 'package:localsend_app/chat/chat_provider.dart';
 import 'package:localsend_app/model/persistence/favorite_device.dart';
 import 'package:localsend_app/model/state/nearby_devices_state.dart';
 import 'package:localsend_app/provider/favorites_provider.dart';
@@ -17,6 +18,7 @@ import 'package:refena_flutter/refena_flutter.dart';
 /// Use [scanProvider] to have a high-level API to perform discovery operations.
 final nearbyDevicesProvider = ReduxProvider<NearbyDevicesService, NearbyDevicesState>((ref) {
   return NearbyDevicesService(
+    ref: ref,
     isolateController: ref.notifier(parentIsolateProvider),
     favoriteService: ref.notifier(favoritesProvider),
     discoveryLogs: ref.notifier(discoveryLoggerProvider),
@@ -24,15 +26,18 @@ final nearbyDevicesProvider = ReduxProvider<NearbyDevicesService, NearbyDevicesS
 });
 
 class NearbyDevicesService extends ReduxNotifier<NearbyDevicesState> {
+  final Ref? _ref;
   final IsolateController _isolateController;
   final FavoritesService _favoriteService;
   final DiscoveryLogger _discoveryLogger;
 
   NearbyDevicesService({
+    Ref? ref,
     required IsolateController isolateController,
     required FavoritesService favoriteService,
     required DiscoveryLogger discoveryLogs,
-  }) : _discoveryLogger = discoveryLogs,
+  }) : _ref = ref,
+       _discoveryLogger = discoveryLogs,
        _isolateController = isolateController,
        _favoriteService = favoriteService;
 
@@ -116,6 +121,11 @@ class RegisterDeviceAction extends AsyncReduxAction<NearbyDevicesService, Nearby
       await external(notifier._favoriteService).dispatchAsync(UpdateFavoriteAction(favoriteDevice.copyWith(alias: device.alias)));
     } else {
       await Future.microtask(() {});
+    }
+    if (notifier._ref != null) {
+      try {
+        unawaited(notifier._ref!.notifier(chatProvider).syncOnlineDeviceEndpoint(device));
+      } catch (_) {}
     }
     return state.copyWith(
       devices: {...state.devices}..update(device.fingerprint, (_) => device, ifAbsent: () => device),

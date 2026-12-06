@@ -64,8 +64,8 @@ bool isBroadcastableLanIpv4(String ip) {
     }
   }
 
-  // Wave 2: On 172.16-31.x.y enterprise/hotel /20 Wi-Fi (e.g. 255.255.240.0 covering 16 /24 blocks),
-  // prepare the remaining /24 blocks in the /20 so devices assigned different third octets still find each other.
+  // Wave 2: On wide enterprise/hotel/router subnets (/20 on 172.16-31.x.y or 10.x.y.z, /22 on 192.168.x.y),
+  // prepare sibling /24 blocks so devices assigned different third octets still find each other when paired peers are missing.
   final wave2 = <String>[];
   for (final ip in localIps) {
     final parts = ip.split('.');
@@ -73,9 +73,18 @@ bool isBroadcastableLanIpv4(String ip) {
     final a = int.tryParse(parts[0]) ?? -1;
     final b = int.tryParse(parts[1]) ?? -1;
     final c = int.tryParse(parts[2]) ?? -1;
-    if (a == 172 && b >= 16 && b <= 31 && c >= 0) {
-      final baseC = c & 0xF0; // /20 block start (e.g. 32 for 32..47)
+    if ((a == 172 && b >= 16 && b <= 31 && c >= 0) || (a == 10 && b >= 0 && c >= 0)) {
+      final baseC = c & 0xF0; // /20 block (16 /24s)
       for (var subC = baseC; subC < baseC + 16 && subC <= 255; subC++) {
+        final rep = '$a.$b.$subC.1';
+        final prefix = '$a.$b.$subC.';
+        if (seenPrefixes.add(prefix)) {
+          wave2.add(rep);
+        }
+      }
+    } else if (a == 192 && b == 168 && c >= 0) {
+      final baseC = c & 0xFC; // /22 supernet (4 /24s, e.g. 192.168.0..3.x)
+      for (var subC = baseC; subC < baseC + 4 && subC <= 255; subC++) {
         final rep = '$a.$b.$subC.1';
         final prefix = '$a.$b.$subC.';
         if (seenPrefixes.add(prefix)) {

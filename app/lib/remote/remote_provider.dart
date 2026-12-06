@@ -315,16 +315,36 @@ class RemoteService extends Notifier<RemoteState> {
 
     String? bestOnlineIp = onlineDevice?.ip;
     if (onlineDevice != null && state.localIps.isNotEmpty) {
-      final myPrefixes = state.localIps
+      final mySlash24 = state.localIps
           .where((ip) => ip.split('.').length == 4)
           .map((ip) => '${ip.substring(0, ip.lastIndexOf('.'))}.')
           .toSet();
+      final mySlash16 = state.localIps
+          .where((ip) => ip.split('.').length == 4)
+          .map((ip) {
+            final parts = ip.split('.');
+            return '${parts[0]}.${parts[1]}.';
+          })
+          .toSet();
+      String? slash16Match;
+      String? anyIpv4Match;
       for (final ch in onlineDevice.channels) {
-        if (ch is HttpChannel && myPrefixes.any((pfx) => ch.host.startsWith(pfx))) {
-          bestOnlineIp = ch.host;
-          break;
+        if (ch is HttpChannel) {
+          if (mySlash24.any((pfx) => ch.host.startsWith(pfx))) {
+            bestOnlineIp = ch.host;
+            slash16Match = null;
+            anyIpv4Match = null;
+            break;
+          }
+          if (slash16Match == null && mySlash16.any((pfx) => ch.host.startsWith(pfx))) {
+            slash16Match = ch.host;
+          }
+          if (anyIpv4Match == null && !ch.host.contains(':')) {
+            anyIpv4Match = ch.host;
+          }
         }
       }
+      bestOnlineIp = slash16Match ?? anyIpv4Match ?? bestOnlineIp;
     }
 
     final host = overrideHost ?? bestOnlineIp ?? peer?.lastIp;

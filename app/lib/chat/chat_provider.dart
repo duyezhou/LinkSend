@@ -216,10 +216,32 @@ class ChatService extends Notifier<ChatState> {
               pairToken: pairToken,
               clearPairToken: clearPairToken,
               macAddress: macAddress,
-              trusted: trusted,
-              trustedAt: trusted ? DateTime.now().toUtc() : existing?.trustedAt,
-            );
+               trusted: trusted,
+               trustedAt: trusted ? DateTime.now().toUtc() : existing?.trustedAt,
+             );
 
+    final nextPeers = {...state.peers, normFp: updated};
+    state = state.copyWith(peers: nextPeers);
+    await _storage.savePeers(nextPeers);
+  }
+
+  /// Automatically persists updated IP / port / alias when an existing contact comes online on a new DHCP address.
+  Future<void> syncOnlineDeviceEndpoint(Device device) async {
+    final ip = device.ip?.trim();
+    if (ip == null || ip.isEmpty) return;
+    final normFp = device.fingerprint.toUpperCase();
+    final existing = state.peers[normFp];
+    if (existing == null) return;
+    if (existing.lastIp == ip && existing.lastPort == device.port && existing.alias == device.alias) {
+      return;
+    }
+    final updated = existing.copyWith(
+      alias: device.alias,
+      deviceModel: device.deviceModel ?? existing.deviceModel,
+      deviceType: device.deviceType.name,
+      lastIp: ip,
+      lastPort: device.port,
+    );
     final nextPeers = {...state.peers, normFp: updated};
     state = state.copyWith(peers: nextPeers);
     await _storage.savePeers(nextPeers);
