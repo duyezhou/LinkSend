@@ -34,9 +34,43 @@ class ChatBubble extends StatelessWidget {
 
   bool get _isSent => message.direction == ChatMessageDirection.sent;
 
-  bool get _hasLocalFile {
-    final path = message.filePath;
-    return path != null && !path.startsWith('content://') && File(path).existsSync();
+  /// Resolves a usable local file path or `content://` URI, including recovering historical Android
+  /// gallery/download files whose `filePath` was previously recorded as null when `saveToGallery` was active.
+  String? get _resolvedPath {
+    final raw = message.filePath;
+    if (raw != null && raw.isNotEmpty) {
+      if (raw.startsWith('content://')) {
+        return raw;
+      }
+      if (File(raw).existsSync()) {
+        return raw;
+      }
+    }
+    if (Platform.isAndroid && message.fileName != null && message.fileName!.isNotEmpty) {
+      final base = p.basename(message.fileName!);
+      const candidateDirs = [
+        '/storage/emulated/0/Pictures',
+        '/storage/emulated/0/Pictures/LinkSend',
+        '/storage/emulated/0/Download',
+        '/storage/emulated/0/Download/LinkSend',
+        '/storage/emulated/0/Movies',
+        '/storage/emulated/0/DCIM/Camera',
+      ];
+      for (final dir in candidateDirs) {
+        final candidate = '$dir/$base';
+        try {
+          if (File(candidate).existsSync()) {
+            return candidate;
+          }
+        } catch (_) {}
+      }
+    }
+    return null;
+  }
+
+  bool get _hasLocalPosixFile {
+    final path = _resolvedPath;
+    return path != null && !path.startsWith('content://');
   }
 
   @override
@@ -84,8 +118,9 @@ class ChatBubble extends StatelessWidget {
     final overlay = Overlay.of(context).context.findRenderObject() as RenderBox?;
     if (overlay == null) return;
 
-    final path = message.filePath;
-    final hasFile = _hasLocalFile;
+    final path = _resolvedPath;
+    final hasFile = _hasLocalPosixFile;
+    final hasAnyOpenablePath = path != null;
     final isImage = message.type == ChatMessageType.image;
     final isFileOrFolder = message.type == ChatMessageType.file || message.type == ChatMessageType.folder;
     final isTextOrLink = message.type == ChatMessageType.text || message.type == ChatMessageType.link;
@@ -143,7 +178,19 @@ class ChatBubble extends StatelessWidget {
           ),
         ),
       ]);
-    } else if (isFileOrFolder && path != null) {
+    } else if (isImage && Platform.isAndroid) {
+      items.add(
+        const PopupMenuItem(
+          value: 'open_gallery',
+          child: ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(Icons.photo_library_outlined, size: 19),
+            title: Text('在系统相册中查看'),
+          ),
+        ),
+      );
+    } else if (isFileOrFolder && hasAnyOpenablePath) {
       if (hasFile && isDesktop) {
         items.add(
           const PopupMenuItem(
@@ -279,8 +326,12 @@ class ChatBubble extends StatelessWidget {
             path,
           );
         }
+      case 'open_gallery':
+        try {
+          await const MethodChannel('org.localsend.localsend_app/localsend').invokeMethod<void>('openGallery');
+        } catch (_) {}
       case 'reveal':
-        if (path != null) await _revealInFolder(path);
+        if (path != null) await _revealInFolder(context, path);
       case 'copy_text':
         await Clipboard.setData(ClipboardData(text: message.text ?? message.url ?? ''));
         if (context.mounted) context.showSnackBar('已复制到剪贴板');
@@ -640,8 +691,8 @@ class ChatBubble extends StatelessWidget {
   }
 
   Widget _buildImageBody(BuildContext context, ThemeData theme, Color fgColor) {
-    final path = message.filePath;
-    final canRenderLocal = _hasLocalFile && path != null;
+    final path = _resolvedPath;
+    final canRenderLocal = _hasLocalPosixFile && path != null;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -703,10 +754,14 @@ class ChatBubble extends StatelessWidget {
               ),
               const SizedBox(width: 6),
               Tooltip(
-                message: '打开所在目录',
+                message: Platform.isAndroid ? '用系统应用打开' : '打开所在目录',
                 child: InkWell(
-                  onTap: () => _revealInFolder(path),
-                  child: Icon(Icons.folder_open, size: 16, color: fgColor.withValues(alpha: 0.85)),
+                  onTap: () => _revealInFolder(context, path),
+                  child: Icon(
+                    Platform.isAndroid ? Icons.open_in_new_rounded : Icons.folder_open,
+                    size: 16,
+                    color: fgColor.withValues(alpha: 0.85),
+                  ),
                 ),
               ),
             ],
@@ -717,18 +772,27 @@ class ChatBubble extends StatelessWidget {
   }
 
   Widget _buildFileBody(BuildContext context, ThemeData theme, Color fgColor) {
-    final path = message.filePath;
+    final path = _resolvedPath;
     final sizeText = message.fileSize != null ? message.fileSize!.asReadableFileSize : '';
     final isTransferring = message.status == ChatMessageStatus.sending || message.status == ChatMessageStatus.queued;
 
+    VoidCallback? onTapAction;
+    if (path != null) {
+      onTapAction = () => openFile(
+            context,
+            message.type == ChatMessageType.image ? FileType.image : FileType.other,
+            path,
+          );
+    } else if (Platform.isAndroid && message.type == ChatMessageType.image && !isTransferring) {
+      onTapAction = () async {
+        try {
+          await const MethodChannel('org.localsend.localsend_app/localsend').invokeMethod<void>('openGallery');
+        } catch (_) {}
+      };
+    }
+
     return InkWell(
-      onTap: path != null
-          ? () => openFile(
-              context,
-              message.type == ChatMessageType.image ? FileType.image : FileType.other,
-              path,
-            )
-          : null,
+      onTap: onTapAction,
       borderRadius: BorderRadius.circular(10),
       child: Container(
         padding: const EdgeInsets.all(10),
@@ -770,10 +834,10 @@ class ChatBubble extends StatelessWidget {
                 if (path != null && !isTransferring) ...[
                   const SizedBox(width: 8),
                   IconButton(
-                    tooltip: '打开所在目录',
+                    tooltip: Platform.isAndroid ? '打开文件' : '打开所在目录',
                     visualDensity: VisualDensity.compact,
-                    icon: const Icon(Icons.folder_open, size: 18),
-                    onPressed: () => _revealInFolder(path),
+                    icon: Icon(Platform.isAndroid ? Icons.open_in_new_rounded : Icons.folder_open, size: 18),
+                    onPressed: () => _revealInFolder(context, path),
                   ),
                 ],
               ],
@@ -865,9 +929,21 @@ class ChatBubble extends StatelessWidget {
     }
   }
 
-  Future<void> _revealInFolder(String path) async {
+  Future<void> _revealInFolder(BuildContext context, String path) async {
     if (path.startsWith('content://')) {
-      await openFolder(folderPath: path);
+      await openFile(
+        context,
+        message.type == ChatMessageType.image ? FileType.image : FileType.other,
+        path,
+      );
+      return;
+    }
+    if (Platform.isAndroid && path.startsWith('/data/')) {
+      await openFile(
+        context,
+        message.type == ChatMessageType.image ? FileType.image : FileType.other,
+        path,
+      );
       return;
     }
     await openFolder(folderPath: p.dirname(path), fileName: p.basename(path));

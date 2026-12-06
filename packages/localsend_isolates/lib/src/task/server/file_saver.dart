@@ -146,12 +146,38 @@ Future<(bool, String?)> saveCachedFileToGallery({
     return (false, fallbackPath);
   }
 
+  // Persist a copy in app-private files/chat_media (survives cache cleanup) so chat bubbles can preview, open, and share it.
   try {
-    await File(cachedPath).delete();
+    final cacheParent = Directory(cachedPath).parent.parent;
+    final mediaDir = Directory(p.join(cacheParent.path, 'files', 'chat_media'));
+    if (!await mediaDir.exists()) {
+      await mediaDir.create(recursive: true);
+    }
+    final safeBase = p.basename(fileName.isNotEmpty ? fileName : cachedPath);
+    final stem = p.basenameWithoutExtension(safeBase);
+    final ext = p.extension(safeBase);
+    var persistedPath = p.join(mediaDir.path, safeBase);
+    var idx = 1;
+    while (await File(persistedPath).exists()) {
+      persistedPath = p.join(mediaDir.path, '$stem ($idx)$ext');
+      idx++;
+    }
+    try {
+      await File(cachedPath).rename(persistedPath);
+    } catch (_) {
+      await File(cachedPath).copy(persistedPath);
+      try {
+        await File(cachedPath).delete();
+      } catch (_) {}
+    }
+    return (true, persistedPath);
   } catch (e) {
-    _logger.warning('Could not delete cached file after saving to gallery', e);
+    _logger.warning('Could not persist gallery copy for chat preview, deleting cached file', e);
+    try {
+      await File(cachedPath).delete();
+    } catch (_) {}
+    return (true, null);
   }
-  return (true, null);
 }
 
 /// Turns the peer-supplied [fileName] into a relative name that stays inside

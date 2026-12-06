@@ -639,7 +639,26 @@ class ChatService extends Notifier<ChatState> {
     }
 
     final prepared = <({String messageId, CrossFile file})>[];
-    for (final file in files) {
+    for (var file in files) {
+      // On mobile, picker files live in temporary /cache/ which ClearCacheAction wipes on next app launch.
+      // Persist <=50MB picked files into app support chat_media so sent bubbles remain previewable & openable permanently.
+      if ((Platform.isAndroid || Platform.isIOS) &&
+          file.path != null &&
+          file.path!.contains('/cache/') &&
+          file.size <= 50 * 1024 * 1024) {
+        try {
+          final supportDir = await getApplicationSupportDirectory();
+          final sentMediaDir = Directory(p.join(supportDir.path, 'chat_sent_media'));
+          if (!await sentMediaDir.exists()) {
+            await sentMediaDir.create(recursive: true);
+          }
+          final safeBase = p.basename(file.name.isNotEmpty ? file.name : file.path!);
+          final dstPath = p.join(sentMediaDir.path, '${_uuid.v4().substring(0, 8)}_$safeBase');
+          await File(file.path!).copy(dstPath);
+          file = file.copyWith(path: dstPath);
+        } catch (_) {}
+      }
+
       final msgId = _uuid.v4();
       prepared.add((messageId: msgId, file: file));
       final msg = ChatMessage(
