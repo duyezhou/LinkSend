@@ -2,4 +2,6 @@
 <resources>
     <string name="app_name">LinkSend</string>
     <string name="a11y_service_label">LinkSend Remote Touch</string>
+    <string name="tile_clipboard_quick_send">剪贴板快传</string>
+    <string name="tile_keep_alive_discovery">局域网常驻发现</string>
 </resources>

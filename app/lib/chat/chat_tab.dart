@@ -10,12 +10,11 @@ import 'package:localsend_app/pages/home_page.dart';
 import 'package:localsend_app/provider/animation_provider.dart';
 import 'package:localsend_app/provider/network/nearby_devices_provider.dart';
 import 'package:localsend_app/provider/network/scan_facade.dart';
+import 'package:localsend_app/quick_share/quick_share_dialog.dart';
 import 'package:localsend_app/remote/remote_provider.dart';
 import 'package:localsend_app/remote/widgets/manual_connect_dialog.dart';
 import 'package:localsend_app/remote/widgets/remote_session_page.dart';
-import 'package:localsend_app/util/native/platform_check.dart';
 import 'package:localsend_app/util/ui/snackbar.dart';
-import 'package:localsend_app/widget/responsive_builder.dart';
 import 'package:localsend_isolates/model/device.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 
@@ -297,9 +296,9 @@ class _ChatTabState extends State<ChatTab> with Refena {
     final items = _buildPeerList(chatState, nearbyState.devices);
     final groups = _collectGroupNames(chatState);
 
-    return ResponsiveBuilder(
-      builder: (sizingInformation) {
-        final isSplit = !sizingInformation.isMobile;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final isSplit = constraints.maxWidth >= 600;
         if (!isSplit) {
           return _buildPeerListPane(context, chatState, remoteSessions, items, groups, false);
         }
@@ -308,11 +307,12 @@ class _ChatTabState extends State<ChatTab> with Refena {
         final pendingShare = chatState.pendingSharePayload;
         // Auto-collapse into a 60px icon strip once a chat is open, unless expanded or sharing files.
         final showCollapsedRail = selectedFp != null && !_sidebarExpanded && pendingShare == null;
+        final expandedSidebarWidth = constraints.maxWidth >= 840 ? 264.0 : 232.0;
 
         return Row(
           children: [
             SizedBox(
-              width: showCollapsedRail ? 60 : 264,
+              width: showCollapsedRail ? 60 : expandedSidebarWidth,
               child: showCollapsedRail
                   ? _buildCollapsedPeerRail(context, remoteSessions, items, selectedFp)
                   : _buildPeerListPane(context, chatState, remoteSessions, items, groups, true),
@@ -458,6 +458,12 @@ class _ChatTabState extends State<ChatTab> with Refena {
             ),
           IconButton(
             visualDensity: VisualDensity.compact,
+            tooltip: '局域网临时扫码快传',
+            icon: const Icon(Icons.qr_code_2_rounded, size: 20),
+            onPressed: () => QuickShareDialog.open(context),
+          ),
+          IconButton(
+            visualDensity: VisualDensity.compact,
             tooltip: '手动输入 IP / 主机名连接',
             icon: const Icon(Icons.add_link_rounded, size: 20),
             onPressed: () => _openManualConnect(context, true),
@@ -520,6 +526,14 @@ class _ChatTabState extends State<ChatTab> with Refena {
                     );
                   },
                 ),
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.all(6),
+                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                tooltip: '局域网临时扫码快传（免装 App）',
+                icon: const Icon(Icons.qr_code_2_rounded, size: 19),
+                onPressed: () => QuickShareDialog.open(context),
+              ),
               IconButton(
                 visualDensity: VisualDensity.compact,
                 padding: const EdgeInsets.all(6),

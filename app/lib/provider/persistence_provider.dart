@@ -96,6 +96,10 @@ const _createChecksums = 'ls_create_checksums';
 const _verifyChecksums = 'ls_verify_checksums';
 const _advancedSettingsKey = 'ls_advanced_settings';
 const _whatsNewKey = 'ls_whats_new';
+const _enableDropShelfKey = 'ls_enable_drop_shelf';
+const _dropShelfEdgeKey = 'ls_drop_shelf_edge';
+const _quickSendTargetFpKey = 'ls_quick_send_target_fp';
+const _contextMenuV21MigratedKey = 'ls_context_menu_v21_migrated';
 
 final persistenceProvider = Provider<PersistenceService>((ref) {
   throw Exception('persistenceProvider not initialized');
@@ -620,6 +624,45 @@ class PersistenceService {
 
   Future<void> setWhatsNew(String version) async {
     await _prefs.setString(_whatsNewKey, version);
+  }
+
+  bool getEnableDropShelf() {
+    return _prefs.getBool(_enableDropShelfKey) ?? true;
+  }
+
+  Future<void> setEnableDropShelf(bool enabled) async {
+    await _prefs.setBool(_enableDropShelfKey, enabled);
+  }
+
+  String getDropShelfEdge() {
+    final val = _prefs.getString(_dropShelfEdgeKey);
+    return val == 'left' ? 'left' : 'right';
+  }
+
+  Future<void> setDropShelfEdge(String edge) async {
+    await _prefs.setString(_dropShelfEdgeKey, edge == 'left' ? 'left' : 'right');
+  }
+
+  String? getQuickSendTargetFingerprint() {
+    final val = _prefs.getString(_quickSendTargetFpKey)?.trim();
+    return (val == null || val.isEmpty) ? null : val;
+  }
+
+  Future<void> setQuickSendTargetFingerprint(String? fingerprint) async {
+    final clean = fingerprint?.trim();
+    if (clean == null || clean.isEmpty) {
+      await _prefs.remove(_quickSendTargetFpKey);
+    } else {
+      await _prefs.setString(_quickSendTargetFpKey, clean);
+    }
+  }
+
+  bool isContextMenuV21Migrated() {
+    return _prefs.getBool(_contextMenuV21MigratedKey) ?? false;
+  }
+
+  Future<void> setContextMenuV21Migrated(bool migrated) async {
+    await _prefs.setBool(_contextMenuV21MigratedKey, migrated);
   }
 
   Future<void> clear() async {

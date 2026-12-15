@@ -1,6 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:localsend_app/chat/chat_provider.dart';
 import 'package:localsend_app/config/theme.dart';
+import 'package:localsend_app/desktop/drop_shelf_controller.dart';
 import 'package:localsend_app/gen/strings.g.dart';
 import 'package:localsend_app/model/persistence/color_mode.dart';
 import 'package:localsend_app/pages/about/about_page.dart';
@@ -9,6 +13,7 @@ import 'package:localsend_app/pages/donation/donation_page.dart';
 import 'package:localsend_app/pages/settings/network_interfaces_page.dart';
 import 'package:localsend_app/pages/tabs/settings_tab_controller.dart';
 import 'package:localsend_app/provider/network/server/server_provider.dart';
+import 'package:localsend_app/provider/persistence_provider.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
 import 'package:localsend_app/provider/version_provider.dart';
 import 'package:localsend_app/remote/widgets/remote_settings_section.dart';
@@ -17,6 +22,7 @@ import 'package:localsend_app/util/device_type_ext.dart';
 import 'package:localsend_app/util/i18n.dart';
 import 'package:localsend_app/util/native/device_info_helper.dart';
 import 'package:localsend_app/util/native/macos_channel.dart';
+import 'package:localsend_app/util/native/media_cache_cleaner.dart';
 import 'package:localsend_app/util/native/pick_directory_path.dart';
 import 'package:localsend_app/util/native/platform_check.dart';
 import 'package:localsend_app/widget/custom_dropdown_button.dart';
@@ -181,6 +187,8 @@ class SettingsTab extends StatelessWidget {
               ],
             ),
             const RemoteSettingsSection(),
+            if (checkPlatform([TargetPlatform.windows])) const _DropShelfSettingsSection(),
+            if (checkPlatform([TargetPlatform.android])) const _AndroidStorageAndQuickSendSection(),
             _SettingsSection(
               title: t.settingsTab.receive.title,
               children: [
@@ -789,6 +797,215 @@ class _SettingsSection extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _DropShelfSettingsSection extends StatefulWidget {
+  const _DropShelfSettingsSection();
+
+  @override
+  State<_DropShelfSettingsSection> createState() => _DropShelfSettingsSectionState();
+}
+
+class _DropShelfSettingsSectionState extends State<_DropShelfSettingsSection> with Refena {
+  late bool _enabled;
+  late String _edge;
+
+  @override
+  void initState() {
+    super.initState();
+    final persistence = ref.read(persistenceProvider);
+    _enabled = persistence.getEnableDropShelf();
+    _edge = persistence.getDropShelfEdge();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return _SettingsSection(
+      title: '桌面悬浮投放窗',
+      children: [
+        _BooleanEntry(
+          label: '屏幕边缘吸附悬浮窗',
+          description: '拖入文件、截图或网页图片到屏幕边缘即可直发常用设备或扫码快传',
+          value: _enabled,
+          onChanged: (value) async {
+            setState(() => _enabled = value);
+            await DropShelfController.instance.setEnabled(value);
+          },
+        ),
+        if (_enabled)
+          _SettingsEntry(
+            label: '吸附边缘位置',
+            child: CustomDropdownButton<String>(
+              value: _edge,
+              items: const [
+                DropdownMenuItem(
+                  value: kDropShelfEdgeRight,
+                  alignment: Alignment.center,
+                  child: Text('屏幕右侧'),
+                ),
+                DropdownMenuItem(
+                  value: kDropShelfEdgeLeft,
+                  alignment: Alignment.center,
+                  child: Text('屏幕左侧'),
+                ),
+              ],
+              onChanged: (edge) async {
+                setState(() => _edge = edge);
+                await DropShelfController.instance.setEdge(edge);
+              },
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _AndroidStorageAndQuickSendSection extends StatefulWidget {
+  const _AndroidStorageAndQuickSendSection();
+
+  @override
+  State<_AndroidStorageAndQuickSendSection> createState() => _AndroidStorageAndQuickSendSectionState();
+}
+
+class _AndroidStorageAndQuickSendSectionState extends State<_AndroidStorageAndQuickSendSection> with Refena {
+  MediaCacheStats _stats = MediaCacheStats.zero;
+  bool _loadingStats = true;
+  bool _cleaning = false;
+  String _selectedQuickTarget = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedQuickTarget = ref.read(persistenceProvider).getQuickSendTargetFingerprint() ?? '';
+    unawaited(_refreshStats());
+  }
+
+  Future<void> _refreshStats() async {
+    if (mounted) {
+      setState(() => _loadingStats = true);
+    }
+    final stats = await inspectPrivateMediaCache();
+    if (mounted) {
+      setState(() {
+        _stats = stats;
+        _loadingStats = false;
+      });
+    }
+  }
+
+  Future<void> _runClean({Duration? olderThan}) async {
+    if (_cleaning) return;
+    setState(() => _cleaning = true);
+    try {
+      final result = await cleanPrivateMediaCacheWithStats(olderThan: olderThan);
+      await _refreshStats();
+      if (mounted) {
+        final msg = result.deletedCount > 0
+            ? '已清理 ${result.deletedCount} 个私有副本，释放 ${formatMediaCacheBytes(result.freedBytes)}'
+            : '当前没有符合条件的可清理副本';
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _cleaning = false);
+      }
+    }
+  }
+
+  Future<void> _confirmCleanAll() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('清理全部私有媒体副本'),
+        content: const Text('仅清理应用内部缓存副本，不会影响聊天记录，也不会删除已保存到系统相册的照片和视频。正在传输中的文件将自动跳过。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('确认清理'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      await _runClean();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final trustedPeers = ref.watch(chatProvider).peers.values.where((p) => p.trusted).toList()
+      ..sort((a, b) {
+        if (a.favorite != b.favorite) return a.favorite ? -1 : 1;
+        final at = a.lastMessageAt?.millisecondsSinceEpoch ?? 0;
+        final bt = b.lastMessageAt?.millisecondsSinceEpoch ?? 0;
+        if (at != bt) return bt.compareTo(at);
+        return a.alias.toLowerCase().compareTo(b.alias.toLowerCase());
+      });
+
+    final validTarget = trustedPeers.any((p) => p.fingerprint == _selectedQuickTarget) ? _selectedQuickTarget : '';
+
+    return Column(
+      children: [
+        _SettingsSection(
+          title: '存储与媒体',
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Text(
+                _loadingStats
+                    ? '正在统计应用私有媒体副本占用...'
+                    : '应用私有媒体副本：${_stats.formattedTotalSize}（共 ${_stats.fileCount} 个文件，接收 ${_stats.receivedCount} / 发送 ${_stats.sentCount}）',
+                style: Theme.of(context).textTheme.bodyMedium,
+              ),
+            ),
+            _ButtonEntry(
+              label: '清理 30 天前的媒体副本',
+              buttonLabel: _cleaning ? '清理中...' : '清理旧副本',
+              onTap: _cleaning ? () {} : () => unawaited(_runClean(olderThan: const Duration(days: 30))),
+            ),
+            _ButtonEntry(
+              label: '清理全部私有副本（保留相册与聊天记录）',
+              buttonLabel: _cleaning ? '清理中...' : '一键清理',
+              onTap: _cleaning ? () {} : () => unawaited(_confirmCleanAll()),
+            ),
+          ],
+        ),
+        _SettingsSection(
+          title: '快捷发送与通知栏磁贴',
+          children: [
+            _SettingsEntry(
+              label: '快捷发送默认目标设备',
+              child: CustomDropdownButton<String>(
+                value: validTarget,
+                items: [
+                  const DropdownMenuItem(
+                    value: '',
+                    alignment: Alignment.center,
+                    child: Text('自动（最近互动的电脑端）'),
+                  ),
+                  ...trustedPeers.map(
+                    (peer) => DropdownMenuItem(
+                      value: peer.fingerprint,
+                      alignment: Alignment.center,
+                      child: Text(peer.alias, overflow: TextOverflow.ellipsis),
+                    ),
+                  ),
+                ],
+                onChanged: (fp) async {
+                  setState(() => _selectedQuickTarget = fp);
+                  await ref.read(persistenceProvider).setQuickSendTargetFingerprint(fp.isEmpty ? null : fp);
+                },
+              ),
+            ),
+          ],
+        ),
+      ],
     );
   }
 }

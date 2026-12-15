@@ -6,9 +6,6 @@ import 'package:flutter/material.dart';
 import 'package:localsend_app/chat/chat_models.dart';
 import 'package:localsend_app/chat/chat_provider.dart';
 import 'package:localsend_app/chat/chat_trust_dialog.dart';
-import 'package:localsend_app/remote/remote_client.dart';
-import 'package:localsend_app/remote/remote_models.dart';
-import 'package:localsend_app/remote/remote_provider.dart';
 import 'package:localsend_app/model/state/server/receive_session_state.dart';
 import 'package:localsend_app/model/state/server/receiving_file.dart';
 import 'package:localsend_app/pages/home_page.dart';
@@ -28,6 +25,9 @@ import 'package:localsend_app/provider/security_provider.dart';
 import 'package:localsend_app/provider/selection/selected_receiving_files_provider.dart';
 import 'package:localsend_app/provider/selection/selected_sending_files_provider.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
+import 'package:localsend_app/remote/remote_client.dart';
+import 'package:localsend_app/remote/remote_models.dart';
+import 'package:localsend_app/remote/remote_provider.dart';
 import 'package:localsend_app/util/native/directories.dart';
 import 'package:localsend_app/util/native/platform_check.dart';
 import 'package:localsend_app/util/native/tray_helper.dart';
@@ -54,8 +54,80 @@ final _logger = Logger('ReceiveController');
 /// the events handled here.
 class ReceiveController {
   final ServerUtils server;
+  final Duration chatIdleTimeout;
+  final Duration trustDialogTimeout;
 
-  ReceiveController(this.server);
+  Timer? _chatSessionWatchdog;
+  String? _watchdogSessionId;
+  DateTime? _lastWatchdogReset;
+
+  Timer? _trustDialogTimer;
+  String? _activeTrustDialogSessionId;
+  Completer<void>? _activeTrustDialogAbort;
+
+  ReceiveController(
+    this.server, {
+    this.chatIdleTimeout = const Duration(seconds: 25),
+    this.trustDialogTimeout = const Duration(seconds: 120),
+  });
+
+  void _armChatSessionWatchdog(String sessionId) {
+    _chatSessionWatchdog?.cancel();
+    _watchdogSessionId = sessionId;
+    _lastWatchdogReset = DateTime.now();
+    _chatSessionWatchdog = Timer(chatIdleTimeout, () => _onChatSessionWatchdogTimeout(sessionId));
+  }
+
+  void _resetChatSessionWatchdog(String sessionId, {bool force = false}) {
+    if (_watchdogSessionId != sessionId) return;
+    final now = DateTime.now();
+    if (!force && _lastWatchdogReset != null && now.difference(_lastWatchdogReset!) < const Duration(seconds: 2)) {
+      return;
+    }
+    _chatSessionWatchdog?.cancel();
+    _lastWatchdogReset = now;
+    _chatSessionWatchdog = Timer(chatIdleTimeout, () => _onChatSessionWatchdogTimeout(sessionId));
+  }
+
+  void _cancelChatSessionWatchdog([String? sessionId]) {
+    if (sessionId != null && _watchdogSessionId != sessionId) return;
+    _chatSessionWatchdog?.cancel();
+    _chatSessionWatchdog = null;
+    _watchdogSessionId = null;
+    _lastWatchdogReset = null;
+  }
+
+  void _onChatSessionWatchdogTimeout(String sessionId) {
+    if (_watchdogSessionId != sessionId) return;
+    _cancelChatSessionWatchdog(sessionId);
+    final session = server.getStateOrNull()?.session;
+    if (session == null || session.sessionId != sessionId) return;
+    if (session.status != SessionStatus.sending && session.status != SessionStatus.finishedWithErrors) {
+      return;
+    }
+    _logger.warning('Chat receive session $sessionId stalled for ${chatIdleTimeout.inSeconds}s; cancelling to free server slot');
+    unawaited(
+      server.ref.notifier(chatProvider).failIncomingSession(
+        sessionId,
+        error: '接收超时，已自动释放连接',
+      ),
+    );
+    cancelSession();
+  }
+
+  void _dismissActiveTrustDialog([String? expectedSessionId]) {
+    if (expectedSessionId != null && _activeTrustDialogSessionId != expectedSessionId) {
+      return;
+    }
+    _trustDialogTimer?.cancel();
+    _trustDialogTimer = null;
+    final abort = _activeTrustDialogAbort;
+    _activeTrustDialogAbort = null;
+    _activeTrustDialogSessionId = null;
+    if (abort != null && !abort.isCompleted) {
+      abort.complete();
+    }
+  }
 
   /// A device registered itself on this server.
   Future<void> onRegister(HttpServerRegisterEvent event) async {
@@ -139,7 +211,15 @@ class ReceiveController {
     // Chat system integration: first-time trust confirmation, then silent auto-receive into chat.
     if (senderFingerprint != null && senderFingerprint.isNotEmpty) {
       final chatService = server.ref.notifier(chatProvider);
-      final incomingMessage = server.getState().session?.message;
+      var incomingMessage = server.getState().session?.message;
+      if (incomingMessage == null && files.length == 1) {
+        final onlyFile = files.values.first;
+        if (onlyFile.fileName == ChatWireEnvelope.wireFileName &&
+            onlyFile.preview != null &&
+            onlyFile.preview!.isNotEmpty) {
+          incomingMessage = onlyFile.preview;
+        }
+      }
       final peerAlias = senderFavorite?.alias ?? event.info.alias;
 
       Future<void> acceptIntoChat() async {
@@ -176,82 +256,140 @@ class ReceiveController {
         await acceptFileRequest({
           for (final f in files.values) f.id: f.fileName,
         });
+        if (server.getStateOrNull()?.session?.sessionId == sessionId) {
+          _armChatSessionWatchdog(sessionId);
+        }
       }
 
-      if (chatService.isPeerTrusted(senderFingerprint)) {
-        await acceptIntoChat();
+      try {
+        if (chatService.isPeerTrusted(senderFingerprint)) {
+          await acceptIntoChat();
+          return;
+        }
+
+        if (checkPlatformHasTray()) {
+          try {
+            if (await windowManager.isMinimized() || !(await windowManager.isVisible()) || !(await windowManager.isFocused())) {
+              await showFromTray();
+            }
+          } catch (e) {
+            _logger.warning('Failed to show window from tray for trust dialog', e);
+          }
+        }
+
+        final String previewSummary;
+        if (incomingMessage != null) {
+          final env = ChatWireEnvelope.tryDecode(incomingMessage);
+          previewSummary = env != null ? env.text : incomingMessage;
+        } else if (files.length == 1) {
+          previewSummary = '文件：${files.values.first.fileName}';
+        } else {
+          previewSummary = '${files.length} 个文件（${files.values.first.fileName} 等）';
+        }
+
+        _dismissActiveTrustDialog();
+        final abortCompleter = Completer<void>();
+        _activeTrustDialogSessionId = sessionId;
+        _activeTrustDialogAbort = abortCompleter;
+        var decisionHandled = false;
+
+        void cleanupTrustUi() {
+          _dismissActiveTrustDialog(sessionId);
+          if (server.ref.read(chatProvider).pendingTrustRequest?.sessionId == sessionId) {
+            chatService.setPendingTrustRequest(null);
+          }
+        }
+
+        final trustRequest = PendingChatTrustRequest(
+          sessionId: sessionId,
+          senderFingerprint: senderFingerprint,
+          senderAlias: peerAlias,
+          senderDeviceModel: event.info.deviceModel,
+          senderIp: event.ip,
+          previewSummary: previewSummary,
+          onAcceptAndTrust: () async {
+            if (decisionHandled) return;
+            decisionHandled = true;
+            cleanupTrustUi();
+            final sharedToken = generatePairToken();
+            await chatService.setPeerTrusted(
+              fingerprint: senderFingerprint,
+              trusted: true,
+              pairToken: sharedToken,
+              alias: peerAlias,
+              deviceModel: event.info.deviceModel,
+              deviceType: event.info.deviceType?.name,
+              ip: event.ip,
+              port: event.info.port,
+            );
+            await acceptIntoChat();
+
+            // Complete bidirectional pairing in background so the sender also trusts us for transfer & remote.
+            final myInfo = server.ref.read(deviceFullInfoProvider);
+            final remoteState = server.ref.read(remoteProvider);
+            unawaited(
+              RemoteProtocolClient.notifyPairComplete(
+                targetHost: event.ip,
+                targetRemotePort: kDefaultRemotePort,
+                targetFingerprint: senderFingerprint,
+                myFingerprint: myInfo.fingerprint,
+                myAlias: myInfo.alias,
+                myDeviceModel: myInfo.deviceModel,
+                myDeviceType: myInfo.deviceType.name,
+                myRemotePort: remoteState.listeningPort ?? remoteState.settings.remotePort,
+                myLocalSendPort: myInfo.port,
+                myMacAddress: remoteState.capabilities.macAddresses.isNotEmpty ? remoteState.capabilities.macAddresses.first : null,
+                pairToken: sharedToken,
+              ).then((peerMac) {
+                if (peerMac != null && peerMac.isNotEmpty) {
+                  unawaited(chatService.updatePeerOrganization(fingerprint: senderFingerprint, macAddress: peerMac));
+                }
+              }),
+            );
+          },
+          onDecline: () {
+            if (decisionHandled) return;
+            decisionHandled = true;
+            cleanupTrustUi();
+            declineFileRequest();
+          },
+        );
+
+        _trustDialogTimer = Timer(trustDialogTimeout, () {
+          if (decisionHandled) return;
+          _logger.warning('Trust dialog for session $sessionId timed out; declining to free server slot');
+          trustRequest.onDecline();
+        });
+
+        chatService.setPendingTrustRequest(trustRequest);
+        unawaited(
+          ChatTrustDialog.show(
+            // ignore: use_build_context_synchronously
+            Routerino.context,
+            trustRequest,
+            cancelFuture: abortCompleter.future,
+          ).then(
+            (_) {
+              if (!decisionHandled) {
+                trustRequest.onDecline();
+              }
+            },
+            onError: (Object e, StackTrace st) {
+              _logger.severe('Failed to display ChatTrustDialog', e, st);
+              if (!decisionHandled) {
+                trustRequest.onDecline();
+              }
+            },
+          ),
+        );
+        return;
+      } catch (e, st) {
+        _logger.severe('Unexpected error while handling chat prepareUpload', e, st);
+        _dismissActiveTrustDialog(sessionId);
+        chatService.setPendingTrustRequest(null);
+        declineFileRequest();
         return;
       }
-
-      if (checkPlatformHasTray() && (await windowManager.isMinimized() || !(await windowManager.isVisible()) || !(await windowManager.isFocused()))) {
-        await showFromTray();
-      }
-
-      final String previewSummary;
-      if (incomingMessage != null) {
-        final env = ChatWireEnvelope.tryDecode(incomingMessage);
-        previewSummary = env != null ? env.text : incomingMessage;
-      } else if (files.length == 1) {
-        previewSummary = '文件：${files.values.first.fileName}';
-      } else {
-        previewSummary = '${files.length} 个文件（${files.values.first.fileName} 等）';
-      }
-
-      final trustRequest = PendingChatTrustRequest(
-        sessionId: sessionId,
-        senderFingerprint: senderFingerprint,
-        senderAlias: peerAlias,
-        senderDeviceModel: event.info.deviceModel,
-        senderIp: event.ip,
-        previewSummary: previewSummary,
-        onAcceptAndTrust: () async {
-          chatService.setPendingTrustRequest(null);
-          final sharedToken = generatePairToken();
-          await chatService.setPeerTrusted(
-            fingerprint: senderFingerprint,
-            trusted: true,
-            pairToken: sharedToken,
-            alias: peerAlias,
-            deviceModel: event.info.deviceModel,
-            deviceType: event.info.deviceType?.name,
-            ip: event.ip,
-            port: event.info.port,
-          );
-          await acceptIntoChat();
-
-          // Complete bidirectional pairing in background so the sender also trusts us for transfer & remote.
-          final myInfo = server.ref.read(deviceFullInfoProvider);
-          final remoteState = server.ref.read(remoteProvider);
-          unawaited(
-            RemoteProtocolClient.notifyPairComplete(
-              targetHost: event.ip,
-              targetRemotePort: kDefaultRemotePort,
-              targetFingerprint: senderFingerprint,
-              myFingerprint: myInfo.fingerprint,
-              myAlias: myInfo.alias,
-              myDeviceModel: myInfo.deviceModel,
-              myDeviceType: myInfo.deviceType.name,
-              myRemotePort: remoteState.listeningPort ?? remoteState.settings.remotePort,
-              myLocalSendPort: myInfo.port,
-              myMacAddress: remoteState.capabilities.macAddresses.isNotEmpty ? remoteState.capabilities.macAddresses.first : null,
-              pairToken: sharedToken,
-            ).then((peerMac) {
-              if (peerMac != null && peerMac.isNotEmpty) {
-                chatService.updatePeerOrganization(fingerprint: senderFingerprint, macAddress: peerMac);
-              }
-            }),
-          );
-        },
-        onDecline: () {
-          chatService.setPendingTrustRequest(null);
-          declineFileRequest();
-        },
-      );
-
-      chatService.setPendingTrustRequest(trustRequest);
-      // ignore: use_build_context_synchronously, unawaited_futures
-      ChatTrustDialog.show(Routerino.context, trustRequest);
-      return;
     }
 
     bool quickSave = settings.quickSave && server.getState().session?.isMessageRequest != true;
@@ -383,6 +521,7 @@ class ReceiveController {
     }
 
     // begin of actual file transfer
+    _resetChatSessionWatchdog(event.sessionId, force: true);
     server.ref.notifier(fileTransferProvider).setStatus(sessionId: event.sessionId, fileId: fileId, status: FileStatus.sending);
     if (receiveState.startTime == null || receiveState.status != SessionStatus.sending) {
       server.setState(
@@ -402,6 +541,8 @@ class ReceiveController {
     if (receiveState == null || receiveState.sessionId != event.sessionId) {
       return;
     }
+
+    _resetChatSessionWatchdog(event.sessionId);
 
     server.ref
         .notifier(fileTransferProvider)
@@ -556,6 +697,7 @@ class ReceiveController {
         ),
       );
       if (isChatSession) {
+        _cancelChatSessionWatchdog(session.sessionId);
         Future.delayed(Duration.zero, () {
           chatService.unmarkChatReceiveSession(session.sessionId);
           closeSession();
@@ -597,11 +739,14 @@ class ReceiveController {
         });
       }
       _logger.info('Received all files.');
+    } else if (isChatSession) {
+      _resetChatSessionWatchdog(session.sessionId, force: true);
     }
   }
 
   /// An upload session ended on the Rust server.
   void onSessionEnd(HttpServerSessionEndEvent event) {
+    _cancelChatSessionWatchdog(event.sessionId);
     final receiveSession = server.getStateOrNull()?.session;
     if (receiveSession == null || receiveSession.sessionId != event.sessionId) {
       return;
@@ -612,19 +757,30 @@ class ReceiveController {
         // Already handled when the last file finished.
         break;
       case SessionEndReasonV2.cancelled:
-        server.ref.notifier(chatProvider).unmarkChatReceiveSession(event.sessionId);
-        _cancelBySender(server);
+        final chatService = server.ref.notifier(chatProvider);
+        if (chatService.isChatReceiveSession(event.sessionId)) {
+          unawaited(chatService.failIncomingSession(event.sessionId, error: '对方已取消发送'));
+          closeSession();
+        } else {
+          chatService.unmarkChatReceiveSession(event.sessionId);
+          _cancelBySender(server);
+        }
     }
   }
 
   /// The sender aborted the request while the user was still deciding.
   void onPrepareUploadAborted(HttpServerPrepareUploadAbortedEvent event) {
+    _dismissActiveTrustDialog(event.sessionId);
+    final chatService = server.ref.notifier(chatProvider);
+    if (server.ref.read(chatProvider).pendingTrustRequest?.sessionId == event.sessionId) {
+      chatService.setPendingTrustRequest(null);
+    }
     final receiveSession = server.getStateOrNull()?.session;
     if (receiveSession == null || receiveSession.sessionId != event.sessionId || receiveSession.status != SessionStatus.waiting) {
       return;
     }
 
-    server.ref.notifier(chatProvider).unmarkChatReceiveSession(event.sessionId);
+    chatService.unmarkChatReceiveSession(event.sessionId);
     _cancelBySender(server);
   }
 
@@ -812,25 +968,33 @@ class ReceiveController {
       // the server is not running
       return;
     }
+    _cancelChatSessionWatchdog(session.sessionId);
+    _dismissActiveTrustDialog(session.sessionId);
 
     // fail further uploads
     server.ref.redux(parentIsolateProvider).dispatch(IsolateHttpServerCancelSessionAction(sessionId: session.sessionId));
 
     // notify sender
     final target = session.sender;
-    try {
-      server.ref
-          .read(httpProvider)
-          .pinnedTo(target.fingerprint)
-          // ignore: unawaited_futures
-          .cancel(
-            protocol: target.getProtocolType(),
-            ip: target.ip!,
-            port: target.port,
-            sessionId: session.sessionId,
-          );
-    } catch (e) {
-      _logger.warning('Failed to notify sender', e);
+    if (target.ip != null && target.ip!.isNotEmpty) {
+      try {
+        unawaited(
+          server.ref
+              .read(httpProvider)
+              .pinnedTo(target.fingerprint)
+              .cancel(
+                protocol: target.getProtocolType(),
+                ip: target.ip!,
+                port: target.port,
+                sessionId: session.sessionId,
+              )
+              .catchError((Object e) {
+                _logger.warning('Failed to notify sender', e);
+              }),
+        );
+      } catch (e) {
+        _logger.warning('Failed to notify sender', e);
+      }
     }
 
     closeSession();
@@ -838,9 +1002,11 @@ class ReceiveController {
 
   void closeSession() {
     final sessionId = server.getStateOrNull()?.session?.sessionId;
+    _cancelChatSessionWatchdog(sessionId);
     if (sessionId == null) {
       return;
     }
+    _dismissActiveTrustDialog(sessionId);
 
     TransferNotification.stop(sessionId);
 

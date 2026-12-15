@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:localsend_app/chat/chat_models.dart';
 
@@ -10,11 +12,18 @@ class ChatTrustDialog extends StatelessWidget {
     super.key,
   });
 
-  static Future<bool?> show(BuildContext context, PendingChatTrustRequest request) {
+  static Future<bool?> show(
+    BuildContext context,
+    PendingChatTrustRequest request, {
+    Future<void>? cancelFuture,
+  }) {
     return showDialog<bool>(
       context: context,
       barrierDismissible: false,
-      builder: (_) => ChatTrustDialog(request: request),
+      builder: (_) => _AbortableChatTrustDialog(
+        request: request,
+        cancelFuture: cancelFuture,
+      ),
     );
   }
 
@@ -88,6 +97,46 @@ class ChatTrustDialog extends StatelessWidget {
           label: const Text('同意并配对'),
         ),
       ],
+    );
+  }
+}
+
+class _AbortableChatTrustDialog extends StatefulWidget {
+  final PendingChatTrustRequest request;
+  final Future<void>? cancelFuture;
+
+  const _AbortableChatTrustDialog({
+    required this.request,
+    this.cancelFuture,
+  });
+
+  @override
+  State<_AbortableChatTrustDialog> createState() => _AbortableChatTrustDialogState();
+}
+
+class _AbortableChatTrustDialogState extends State<_AbortableChatTrustDialog> {
+  @override
+  void initState() {
+    super.initState();
+    final cancelFuture = widget.cancelFuture;
+    if (cancelFuture != null) {
+      unawaited(
+        cancelFuture.then((_) {
+          if (!mounted) return;
+          final route = ModalRoute.of(context);
+          if (route != null && route.isActive) {
+            Navigator.of(context).removeRoute(route);
+          }
+        }),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return PopScope(
+      canPop: false,
+      child: ChatTrustDialog(request: widget.request),
     );
   }
 }

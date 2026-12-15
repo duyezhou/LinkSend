@@ -10,6 +10,7 @@ import 'package:localsend_app/remote/remote_provider.dart';
 import 'package:localsend_app/remote/widgets/remote_camera_voice_page.dart';
 import 'package:localsend_app/remote/widgets/remote_file_manager_page.dart';
 import 'package:localsend_app/remote/widgets/remote_terminal_page.dart';
+import 'package:localsend_app/remote/widgets/remote_trackpad_layer.dart';
 import 'package:localsend_app/util/native/platform_check.dart';
 import 'package:localsend_app/util/ui/snackbar.dart';
 import 'package:path/path.dart' as p;
@@ -36,7 +37,9 @@ class _RemoteSessionPageState extends State<RemoteSessionPage> with Refena {
   bool _toolbarCollapsed = false;
   bool _isFullScreen = false;
   bool _touchDirectGestureMode = true;
+  bool _trackpadMode = false;
   bool _showSoftKeyboardBar = false;
+  String _activeMouseButton = 'left';
   final TextEditingController _softInputController = TextEditingController();
 
   Offset? _gestureStartNorm;
@@ -117,10 +120,10 @@ class _RemoteSessionPageState extends State<RemoteSessionPage> with Refena {
     if (!session.canControl) {
       return KeyEventResult.ignored;
     }
-    if (event is! KeyDownEvent && event is! KeyUpEvent) {
+    if (event is! KeyDownEvent && event is! KeyUpEvent && event is! KeyRepeatEvent) {
       return KeyEventResult.ignored;
     }
-    final isDown = event is KeyDownEvent;
+    final isDown = event is KeyDownEvent || event is KeyRepeatEvent;
     final mods = <String>[];
     if (HardwareKeyboard.instance.isControlPressed) mods.add('ctrl');
     if (HardwareKeyboard.instance.isAltPressed) mods.add('alt');
@@ -197,7 +200,7 @@ class _RemoteSessionPageState extends State<RemoteSessionPage> with Refena {
                             Positioned(
                               left: 12,
                               right: 12,
-                              bottom: 12,
+                              bottom: _trackpadMode ? 64 : 12,
                               child: _buildSoftKeyboardBar(context, session),
                             ),
                         ],
@@ -365,6 +368,27 @@ class _RemoteSessionPageState extends State<RemoteSessionPage> with Refena {
 
     Widget imageCanvas = LayoutBuilder(
       builder: (context, box) {
+        final imageWidget = SizedBox(
+          width: box.maxWidth,
+          height: box.maxHeight,
+          child: Image.memory(
+            frameBytes,
+            gaplessPlayback: true,
+            fit: boxFit,
+            filterQuality: FilterQuality.medium,
+          ),
+        );
+
+        if (_trackpadMode) {
+          return Center(
+            child: RemoteTrackpadLayer(
+              session: session,
+              onFocusCanvas: _canvasFocusNode.requestFocus,
+              child: imageWidget,
+            ),
+          );
+        }
+
         return Center(
           child: Listener(
             onPointerSignal: (signal) {
@@ -380,7 +404,7 @@ class _RemoteSessionPageState extends State<RemoteSessionPage> with Refena {
               }
             },
             onPointerHover: (hover) {
-              if (checkPlatformIsDesktop() && session.canControl) {
+              if ((checkPlatformIsDesktop() || hover.kind == PointerDeviceKind.mouse) && session.canControl) {
                 final norm = _toNormalized(hover.localPosition, box.biggest);
                 session.sendMouse(action: 'move', x: norm.dx, y: norm.dy);
               }
@@ -390,10 +414,10 @@ class _RemoteSessionPageState extends State<RemoteSessionPage> with Refena {
               if (!session.canControl) return;
               final norm = _toNormalized(down.localPosition, box.biggest);
               if (down.kind == PointerDeviceKind.mouse) {
-                final btn = down.buttons == kSecondaryMouseButton
+                _activeMouseButton = down.buttons == kSecondaryMouseButton
                     ? 'right'
                     : (down.buttons == kMiddleMouseButton ? 'middle' : 'left');
-                session.sendMouse(action: 'down', x: norm.dx, y: norm.dy, button: btn);
+                session.sendMouse(action: 'down', x: norm.dx, y: norm.dy, button: _activeMouseButton);
               } else {
                 _gestureStartNorm = norm;
                 _gestureStartTime = DateTime.now();
@@ -403,8 +427,7 @@ class _RemoteSessionPageState extends State<RemoteSessionPage> with Refena {
               if (!session.canControl) return;
               final norm = _toNormalized(move.localPosition, box.biggest);
               if (move.kind == PointerDeviceKind.mouse) {
-                final btn = move.buttons == kSecondaryMouseButton ? 'right' : 'left';
-                session.sendMouse(action: 'drag', x: norm.dx, y: norm.dy, button: btn);
+                session.sendMouse(action: 'drag', x: norm.dx, y: norm.dy, button: _activeMouseButton);
               } else if (!_touchDirectGestureMode) {
                 session.sendMouse(action: 'drag', x: norm.dx, y: norm.dy);
               }
@@ -413,7 +436,8 @@ class _RemoteSessionPageState extends State<RemoteSessionPage> with Refena {
               if (!session.canControl) return;
               final norm = _toNormalized(up.localPosition, box.biggest);
               if (up.kind == PointerDeviceKind.mouse) {
-                session.sendMouse(action: 'up', x: norm.dx, y: norm.dy, button: 'left');
+                session.sendMouse(action: 'up', x: norm.dx, y: norm.dy, button: _activeMouseButton);
+                _activeMouseButton = 'left';
               } else if (_gestureStartNorm != null) {
                 final start = _gestureStartNorm!;
                 final elapsedMs = DateTime.now().difference(_gestureStartTime ?? DateTime.now()).inMilliseconds;
@@ -446,16 +470,7 @@ class _RemoteSessionPageState extends State<RemoteSessionPage> with Refena {
                 _gestureStartNorm = null;
               }
             },
-            child: SizedBox(
-              width: box.maxWidth,
-              height: box.maxHeight,
-              child: Image.memory(
-                frameBytes,
-                gaplessPlayback: true,
-                fit: boxFit,
-                filterQuality: FilterQuality.medium,
-              ),
-            ),
+            child: imageWidget,
           ),
         );
       },
@@ -575,6 +590,21 @@ class _RemoteSessionPageState extends State<RemoteSessionPage> with Refena {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          padding: btnPad,
+                          constraints: btnConstraints,
+                          icon: Icon(
+                            _trackpadMode ? Icons.mouse_rounded : Icons.touch_app_rounded,
+                            color: _trackpadMode ? Colors.lightBlueAccent : Colors.white,
+                            size: 18,
+                          ),
+                          tooltip: _trackpadMode ? '当前：触控板模式（点击切回触控）' : '当前：触控模式（点击切至触控板）',
+                          onPressed: () {
+                            setState(() => _trackpadMode = !_trackpadMode);
+                            context.showSnackBar(_trackpadMode ? '已切换至笔记本触控板模式' : '已切换至直接触控模式');
+                          },
+                        ),
                         if (session.displays.length > 1)
                           PopupMenuButton<int>(
                             tooltip: '切换显示器',

@@ -179,37 +179,45 @@ class RemoteProtocolClient {
     String? myMacAddress,
     required String pairToken,
   }) async {
-    final client = _createPinnedClient(
-      expectedFingerprint: targetFingerprint,
-      timeout: const Duration(seconds: 5),
-    );
-    try {
-      final uri = Uri.parse('https://${formatUrlHost(targetHost)}:$targetRemotePort/api/unidesk/v1/pair-complete');
-      final req = await client.postUrl(uri);
-      req.headers.contentType = ContentType.json;
-      req.write(
-        jsonEncode({
-          'fingerprint': myFingerprint.toUpperCase(),
-          'alias': myAlias,
-          'deviceModel': myDeviceModel,
-          'deviceType': myDeviceType,
-          'platform': Platform.operatingSystem,
-          'remotePort': myRemotePort,
-          'localSendPort': myLocalSendPort,
-          'macAddress': myMacAddress,
-          'pairToken': pairToken,
-        }),
+    for (var attempt = 1; attempt <= 2; attempt++) {
+      final client = _createPinnedClient(
+        expectedFingerprint: targetFingerprint,
+        timeout: const Duration(seconds: 5),
       );
-      final res = await req.close().timeout(const Duration(seconds: 5));
-      final bodyText = await utf8.decoder.bind(res).join();
-      if (res.statusCode == 200 && bodyText.isNotEmpty) {
-        final json = jsonDecode(bodyText) as Map<String, dynamic>;
-        return json['macAddress'] as String?;
+      try {
+        final uri = Uri.parse('https://${formatUrlHost(targetHost)}:$targetRemotePort/api/unidesk/v1/pair-complete');
+        final req = await client.postUrl(uri);
+        req.headers.contentType = ContentType.json;
+        req.write(
+          jsonEncode({
+            'fingerprint': myFingerprint.toUpperCase(),
+            'alias': myAlias,
+            'deviceModel': myDeviceModel,
+            'deviceType': myDeviceType,
+            'platform': Platform.operatingSystem,
+            'remotePort': myRemotePort,
+            'localSendPort': myLocalSendPort,
+            'macAddress': myMacAddress,
+            'pairToken': pairToken,
+          }),
+        );
+        final res = await req.close().timeout(const Duration(seconds: 5));
+        final bodyText = await utf8.decoder.bind(res).join();
+        if (res.statusCode == 200) {
+          if (bodyText.isNotEmpty) {
+            final json = jsonDecode(bodyText) as Map<String, dynamic>;
+            return json['macAddress'] as String?;
+          }
+          return null;
+        }
+      } catch (e) {
+        _logger.fine('notifyPairComplete attempt $attempt skipped/failed: $e');
+        if (attempt < 2) {
+          await Future<void>.delayed(const Duration(seconds: 1));
+        }
+      } finally {
+        client.close(force: true);
       }
-    } catch (e) {
-      _logger.fine('notifyPairComplete skipped/failed: $e');
-    } finally {
-      client.close(force: true);
     }
     return null;
   }

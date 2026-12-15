@@ -21,8 +21,9 @@
     <!-- Android 17+ blocks local network traffic without this runtime permission. -->
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
 
-    <!-- localsend: keep the app process alive while files are being received.
-         FOREGROUND_SERVICE and POST_NOTIFICATIONS come from the flutter_foreground_task manifest. -->
+    <!-- localsend: keep the app process alive while files are being received. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.CAMERA" />
@@ -83,7 +84,33 @@
                 <data android:mimeType="*/*" />
             </intent-filter>
 
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity>
+
+        <!-- Direct Share transparent proxy activity -->
+        <activity
+            android:name=".ShareProxyActivity"
+            android:exported="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:excludeFromRecents="true"
+            android:noHistory="true">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity>
+
+        <!-- Clipboard 1-frame translucent grabber for Android 10+ QS Tile -->
+        <activity
+            android:name=".ClipboardGrabActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:excludeFromRecents="true"
+            android:noHistory="true" />
 
         <!-- Quick tile to launch the app -->
         <service
@@ -99,10 +126,46 @@
             </intent-filter>
         </service>
 
+        <!-- Quick tile: one-tap clipboard quick send -->
+        <service
+            android:name=".ClipboardTileService"
+            android:icon="@mipmap/ic_launcher_quicktile_foreground"
+            android:label="@string/tile_clipboard_quick_send"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"
+            android:exported="true"
+            tools:targetApi="24">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE"/>
+            </intent-filter>
+        </service>
+
+        <!-- Quick tile: LAN keep-alive & multicast lock toggle -->
+        <service
+            android:name=".KeepAliveTileService"
+            android:icon="@mipmap/ic_launcher_quicktile_foreground"
+            android:label="@string/tile_keep_alive_discovery"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"
+            android:exported="true"
+            tools:targetApi="24">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE"/>
+            </intent-filter>
+        </service>
+
         <!-- Foreground service showing the receive progress.
              Warning: the name is defined by flutter_foreground_task and must not be changed. -->
         <service
             android:name="com.pravera.flutter_foreground_task.service.ForegroundService"
+            android:foregroundServiceType="dataSync"
+            android:exported="false" />
+
+        <service
+            android:name=".TransferForegroundService"
+            android:foregroundServiceType="dataSync"
+            android:exported="false" />
+
+        <service
+            android:name=".KeepAliveForegroundService"
             android:foregroundServiceType="dataSync"
             android:exported="false" />
 

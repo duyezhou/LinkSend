@@ -7,6 +7,8 @@ project(runner LANGUAGES CXX)
 #
 # Any new source files that you add to the application should be added here.
 add_executable(${BINARY_NAME} WIN32
+  "desktop_ipc.cpp"
+  "drop_shelf_window.cpp"
   "flutter_window.cpp"
   "main.cpp"
   "remote_host_win32.cpp"
@@ -40,7 +42,7 @@ target_compile_definitions(${BINARY_NAME} PRIVATE "NOMINMAX")
 # Add dependency libraries and include directories. Add any application-specific
 # dependencies here.
 target_link_libraries(${BINARY_NAME} PRIVATE flutter flutter_wrapper_app)
-target_link_libraries(${BINARY_NAME} PRIVATE "dwmapi.lib" "gdiplus.lib" "iphlpapi.lib" "winmm.lib" "ole32.lib")
+target_link_libraries(${BINARY_NAME} PRIVATE "dwmapi.lib" "gdiplus.lib" "iphlpapi.lib" "winmm.lib" "ole32.lib" "advapi32.lib" "shell32.lib")
 # C++/WinRT (winrt_ext.cpp): newer Windows SDKs require linking the WinRT
 # activation functions (RoGetActivationFactory etc.) explicitly.
 target_link_libraries(${BINARY_NAME} PRIVATE "runtimeobject.lib")

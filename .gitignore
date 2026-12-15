@@ -16,6 +16,11 @@
 # Release artifacts (published via GitHub Releases instead)
 /releases/
 
+# Local handoff packages & summary docs (contains large release binaries)
+/LinkSend-项目交接/
+/LinkSend-项目交接文档.md
+/LinkSend-项目总结与源码修复文档.md
+
 # Signing keys & local environment configs (NEVER commit)
 /secrets
 **/key.properties

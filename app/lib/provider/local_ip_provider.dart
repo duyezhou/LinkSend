@@ -121,16 +121,28 @@ class FetchLocalIpAction extends AsyncReduxAction<LocalIpService, NetworkState> 
   }
 }
 
+@visibleForTesting
+bool shouldQueryWifiIpPlugin({TargetPlatform? platform}) {
+  // On Windows 11 (24H2+), network_info_plus.getWifiIP() calls WlanQueryInterface
+  // (wlan_intf_opcode_current_connection), which triggers the Windows Location privacy
+  // indicator in the taskbar tray on every periodic poll. Dart's NetworkInterface.list()
+  // already enumerates all Windows adapters via GetAdaptersAddresses without WLAN/Location APIs.
+  final target = platform ?? defaultTargetPlatform;
+  return target != TargetPlatform.windows;
+}
+
 Future<List<String>> _getIp({
   required List<String>? whitelist,
   required List<String>? blacklist,
 }) async {
-  final info = plugin.NetworkInfo();
   String? ip;
-  try {
-    ip = await info.getWifiIP();
-  } catch (e) {
-    _logger.warning('Failed to get wifi IP', e);
+  if (shouldQueryWifiIpPlugin()) {
+    final info = plugin.NetworkInfo();
+    try {
+      ip = await info.getWifiIP();
+    } catch (e) {
+      _logger.warning('Failed to get wifi IP', e);
+    }
   }
 
   final nativeResult =

@@ -13,7 +13,6 @@ import 'package:localsend_app/model/state/nearby_devices_state.dart';
 import 'package:localsend_app/pages/about/about_page.dart';
 import 'package:localsend_app/pages/donation/donation_page.dart';
 import 'package:localsend_app/provider/favorites_provider.dart';
-import 'package:localsend_app/provider/local_ip_provider.dart';
 import 'package:localsend_app/provider/logging/discovery_logs_provider.dart';
 import 'package:localsend_app/provider/network/nearby_devices_provider.dart';
 import 'package:localsend_app/provider/network/scan_facade.dart';
@@ -56,11 +55,6 @@ class _FakeNearbyService extends NearbyDevicesService {
 class _DummyIsolate extends Fake implements IsolateController {}
 class _DummyFav extends Fake implements FavoritesService {}
 class _DummyLog extends Fake implements DiscoveryLogger {}
-
-class _NoopSmartScan extends StartSmartScan {
-  @override
-  Future<void> reduce() async {}
-}
 
 void main() {
   testWidgets('clicking peer in ChatTab collapses rail to 60dp and opens conversation, with expand/collapse toggle', (tester) async {

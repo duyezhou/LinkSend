@@ -3,7 +3,7 @@ description: LinkSend - Cross-platform LAN chat, file transfer & relay-free remo
 publish_to: "none"
 resolution: workspace
 
-version: 2.0.3+703
+version: 2.1.0+704
 
 environment:
   flutter: ^3.41.0
@@ -88,12 +88,12 @@ dev_dependencies:
   test: ^1.30.0
 
 dependency_overrides:
-  device_info_plus: 12.4.0
   device_apps:
     # Migrate to another maintained package to fetch installed apps on Android
     git:
       url: https://github.com/Tienisto/device_apps.git
       ref: 5dc7956d938541254d2e175766b3b84ea38bb85b
+  device_info_plus: 12.4.0
   pasteboard:
     # This is temporary workaround, wait upstream for update
     git:

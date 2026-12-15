@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
@@ -8,6 +9,7 @@ import 'package:localsend_app/chat/chat_bubble.dart';
 import 'package:localsend_app/chat/chat_drop_zone.dart';
 import 'package:localsend_app/chat/chat_models.dart';
 import 'package:localsend_app/chat/chat_provider.dart';
+import 'package:localsend_app/desktop/desktop_ipc_bridge.dart';
 import 'package:localsend_app/model/cross_file.dart';
 import 'package:localsend_app/provider/network/nearby_devices_provider.dart';
 import 'package:localsend_app/remote/remote_models.dart';
@@ -18,6 +20,7 @@ import 'package:localsend_app/remote/widgets/remote_camera_voice_page.dart';
 import 'package:localsend_app/remote/widgets/remote_file_manager_page.dart';
 import 'package:localsend_app/remote/widgets/remote_session_page.dart';
 import 'package:localsend_app/remote/widgets/remote_terminal_page.dart';
+import 'package:localsend_app/util/native/android_native_bridge.dart';
 import 'package:localsend_app/util/native/cross_file_converters.dart';
 import 'package:localsend_app/util/native/platform_check.dart';
 import 'package:localsend_app/util/ui/snackbar.dart';
@@ -45,11 +48,17 @@ class _ChatConversationViewState extends State<ChatConversationView> with Refena
   String? _lastNewestMessageId;
   int _lastMessageCount = 0;
   bool _launchingRemote = false;
+  bool _photoSyncActive = false;
+  DateTime? _photoSyncExpiresAt;
+  Timer? _photoSyncTicker;
 
   @override
   void didUpdateWidget(covariant ChatConversationView oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.peerFingerprint != widget.peerFingerprint) {
+      if (_photoSyncActive) {
+        unawaited(_stopPhotoSync(notifyUser: false));
+      }
       _lastNewestMessageId = null;
       _lastMessageCount = 0;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -62,10 +71,109 @@ class _ChatConversationViewState extends State<ChatConversationView> with Refena
 
   @override
   void dispose() {
+    _photoSyncTicker?.cancel();
+    if (_photoSyncActive) {
+      AndroidNativeBridge.instance.setAutoPhotoCallback(null);
+      AndroidNativeBridge.instance.setAutoPhotoStoppedCallback(null);
+      unawaited(AndroidNativeBridge.instance.stopPhotoSync());
+    }
     _textController.dispose();
     _scrollController.dispose();
     _focusNode.dispose();
     super.dispose();
+  }
+
+  Future<void> _togglePhotoSync() async {
+    if (!Platform.isAndroid) return;
+    if (_photoSyncActive) {
+      await _stopPhotoSync(notifyUser: true);
+      return;
+    }
+
+    final target = _resolveOnlineDevice() ?? DesktopIpcBridge.resolveTargetDevice(ref, widget.peerFingerprint);
+    if (target == null) {
+      if (mounted) {
+        context.showSnackBar('对方当前不在线，无法开启随拍随传');
+      }
+      return;
+    }
+
+    final granted = await AndroidNativeBridge.instance.startPhotoSync();
+    if (!granted) {
+      if (mounted) {
+        context.showSnackBar('需要相册读取权限才能开启随拍随传');
+      }
+      return;
+    }
+
+    AndroidNativeBridge.instance.setAutoPhotoCallback(_onAutoPhotoCaptured);
+    AndroidNativeBridge.instance.setAutoPhotoStoppedCallback(() {
+      if (mounted && _photoSyncActive) {
+        _photoSyncTicker?.cancel();
+        setState(() {
+          _photoSyncActive = false;
+          _photoSyncExpiresAt = null;
+        });
+        context.showSnackBar('随拍随传已达到 15 分钟自动关闭');
+      }
+    });
+
+    _photoSyncTicker?.cancel();
+    _photoSyncTicker = Timer.periodic(const Duration(seconds: 15), (_) {
+      if (!mounted || !_photoSyncActive) return;
+      final exp = _photoSyncExpiresAt;
+      if (exp != null && DateTime.now().isAfter(exp)) {
+        unawaited(_stopPhotoSync(notifyUser: true, autoExpired: true));
+      } else {
+        setState(() {});
+      }
+    });
+
+    if (mounted) {
+      setState(() {
+        _photoSyncActive = true;
+        _photoSyncExpiresAt = DateTime.now().add(const Duration(minutes: 15));
+      });
+      context.showSnackBar('随拍随传已开启：新拍摄照片与截图将自动发送给对方（15 分钟自动关闭）');
+    }
+  }
+
+  Future<void> _stopPhotoSync({bool notifyUser = false, bool autoExpired = false}) async {
+    _photoSyncTicker?.cancel();
+    _photoSyncTicker = null;
+    AndroidNativeBridge.instance.setAutoPhotoCallback(null);
+    AndroidNativeBridge.instance.setAutoPhotoStoppedCallback(null);
+    await AndroidNativeBridge.instance.stopPhotoSync();
+    if (mounted) {
+      setState(() {
+        _photoSyncActive = false;
+        _photoSyncExpiresAt = null;
+      });
+      if (notifyUser) {
+        context.showSnackBar(autoExpired ? '随拍随传已达到 15 分钟自动关闭' : '已关闭随拍随传');
+      }
+    }
+  }
+
+  void _onAutoPhotoCaptured(String filePath) {
+    if (!mounted || !_photoSyncActive) return;
+    final target = _resolveOnlineDevice() ?? DesktopIpcBridge.resolveTargetDevice(ref, widget.peerFingerprint);
+    if (target == null) return;
+    unawaited(
+      ref.notifier(chatProvider).sendDroppedPayload(
+            target: target,
+            payload: DroppedChatPayload(filePaths: [filePath]),
+          ),
+    );
+    _scrollToBottom();
+  }
+
+  int _remainingPhotoSyncMinutes() {
+    final exp = _photoSyncExpiresAt;
+    if (exp == null) return 0;
+    final secs = exp.difference(DateTime.now()).inSeconds;
+    if (secs <= 0) return 0;
+    return (secs / 60).ceil();
   }
 
   void _scrollToBottom({bool immediate = false}) {
@@ -85,15 +193,28 @@ class _ChatConversationViewState extends State<ChatConversationView> with Refena
     });
   }
 
+  Device? _findOnlineDevice(Map<String, Device> devices) {
+    final direct = devices[widget.peerFingerprint];
+    if (direct != null) return direct;
+    final norm = widget.peerFingerprint.toUpperCase();
+    for (final entry in devices.entries) {
+      if (entry.key.toUpperCase() == norm) {
+        return entry.value;
+      }
+    }
+    return null;
+  }
+
   Device? _resolveOnlineDevice() {
-    return ref.read(nearbyDevicesProvider).devices[widget.peerFingerprint];
+    return _findOnlineDevice(ref.read(nearbyDevicesProvider).devices);
   }
 
   Future<void> _launchRemoteTool(RemoteToolType tool) async {
     if (_launchingRemote) {
       return;
     }
-    final peer = ref.read(chatProvider).peers[widget.peerFingerprint];
+    final normFp = widget.peerFingerprint.toUpperCase();
+    final peer = ref.read(chatProvider).peers[normFp] ?? ref.read(chatProvider).peers[widget.peerFingerprint];
     final online = _resolveOnlineDevice();
     final alias = online?.alias ?? peer?.alias ?? '目标设备';
 
@@ -285,9 +406,10 @@ class _ChatConversationViewState extends State<ChatConversationView> with Refena
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final chatState = context.watch(chatProvider);
-    final onlineDevice = context.watch(nearbyDevicesProvider.select((s) => s.devices[widget.peerFingerprint]));
-    final peer = chatState.peers[widget.peerFingerprint];
-    final messages = chatState.messagesByPeer[widget.peerFingerprint] ?? const <ChatMessage>[];
+    final onlineDevice = context.watch(nearbyDevicesProvider.select((s) => _findOnlineDevice(s.devices)));
+    final normFp = widget.peerFingerprint.toUpperCase();
+    final peer = chatState.peers[normFp] ?? chatState.peers[widget.peerFingerprint];
+    final messages = chatState.messagesByPeer[normFp] ?? chatState.messagesByPeer[widget.peerFingerprint] ?? const <ChatMessage>[];
 
     final newestId = messages.isNotEmpty ? messages.last.id : null;
     if (newestId != _lastNewestMessageId || messages.length != _lastMessageCount) {
@@ -381,6 +503,23 @@ class _ChatConversationViewState extends State<ChatConversationView> with Refena
                     ),
                   ),
                   const SizedBox(width: 6),
+                  if (Platform.isAndroid) ...[
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      tooltip: _photoSyncActive
+                          ? '关闭随拍随传（剩余 ${_remainingPhotoSyncMinutes()} 分钟）'
+                          : '随拍随传（15 分钟自动关闭）',
+                      icon: Icon(
+                        _photoSyncActive ? Icons.camera_alt_rounded : Icons.camera_alt_outlined,
+                        color: _photoSyncActive ? theme.colorScheme.primary : null,
+                      ),
+                      style: _photoSyncActive
+                          ? IconButton.styleFrom(backgroundColor: theme.colorScheme.primaryContainer)
+                          : null,
+                      onPressed: isReachable || _photoSyncActive ? () => unawaited(_togglePhotoSync()) : null,
+                    ),
+                    const SizedBox(width: 2),
+                  ],
                   // Prominent Remote Control Button inside the Chat Box
                   FilledButton.tonalIcon(
                     onPressed: (_launchingRemote || !isReachable) ? null : () => _launchRemoteTool(RemoteToolType.desktop),

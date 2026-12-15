@@ -24,6 +24,10 @@ import io.flutter.plugin.common.MethodChannel
 import org.localsend.localsend_app.remote.RemoteCaptureService
 import org.localsend.localsend_app.remote.RemoteInputAccessibilityService
 import org.localsend.localsend_app.remote.RemoteMediaHelper
+import androidx.core.app.Person
+import androidx.core.content.pm.ShortcutInfoCompat
+import androidx.core.content.pm.ShortcutManagerCompat
+import androidx.core.graphics.drawable.IconCompat
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -40,6 +44,7 @@ private const val REQUEST_CODE_PICK_FILE = 3
 private const val REQUEST_CODE_LOCAL_NETWORK = 4
 private const val REQUEST_CODE_MEDIA_PROJECTION = 5
 private const val REQUEST_CODE_MEDIA_PERMS = 6
+private const val REQUEST_CODE_PHOTO_SYNC_PERMS = 7
 
 // Not available as a constant in compileSdk 36.
 private const val PERMISSION_ACCESS_LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
@@ -50,8 +55,11 @@ class MainActivity : FlutterActivity() {
     private var pendingPermissionResult: MethodChannel.Result? = null
     private var pendingProjectionResult: MethodChannel.Result? = null
     private var pendingMediaPermResult: MethodChannel.Result? = null
+    private var pendingPhotoSyncPermResult: MethodChannel.Result? = null
     private val remoteMediaHelper by lazy { RemoteMediaHelper(applicationContext) }
     private var multicastLock: WifiManager.MulticastLock? = null
+    private var androidNativeChannel: MethodChannel? = null
+    private var autoPhotoSyncObserver: AutoPhotoSyncObserver? = null
 
     private fun ensureMulticastLock() {
         try {
@@ -73,6 +81,10 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        autoPhotoSyncObserver?.release()
+        autoPhotoSyncObserver = null
+        androidNativeChannel?.let { AndroidNativeBridgeHost.detachChannel(it) }
+        androidNativeChannel = null
         try {
             if (multicastLock?.isHeld == true) {
                 multicastLock?.release()
@@ -192,6 +204,143 @@ class MainActivity : FlutterActivity() {
             REMOTE_CHANNEL
         ).setMethodCallHandler { call, result ->
             handleRemoteMethodCall(call, result)
+        }
+
+        val nativeChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            AndroidNativeBridgeHost.CHANNEL_NAME
+        )
+        androidNativeChannel = nativeChannel
+        AndroidNativeBridgeHost.attachChannel(nativeChannel)
+        nativeChannel.setMethodCallHandler { call, result ->
+            handleAndroidNativeMethodCall(call, result)
+        }
+    }
+
+    private fun handleAndroidNativeMethodCall(call: MethodCall, result: MethodChannel.Result) {
+        when (call.method) {
+            "startTransferService" -> {
+                val title = call.argument<String>("title") ?: "LinkSend 正在高速传输"
+                val progress = call.argument<Int>("progress") ?: -1
+                TransferForegroundService.startOrUpdate(this, title, progress)
+                result.success(null)
+            }
+            "updateTransferProgress" -> {
+                val title = call.argument<String>("title") ?: "LinkSend 正在高速传输"
+                val progress = call.argument<Int>("progress") ?: -1
+                TransferForegroundService.updateProgressIfRunning(this, title, progress)
+                result.success(null)
+            }
+            "stopTransferService" -> {
+                TransferForegroundService.stop(this)
+                result.success(null)
+            }
+            "showQuickSendFeedback" -> {
+                val title = call.argument<String>("title") ?: "LinkSend"
+                val message = call.argument<String>("message") ?: ""
+                val isError = call.argument<Boolean>("isError") ?: false
+                if (message.isNotEmpty()) {
+                    AndroidNativeBridgeHost.showQuickSendFeedback(this, title, message, isError)
+                }
+                result.success(null)
+            }
+            "bringToFront" -> {
+                AndroidNativeBridgeHost.bringMainActivityToFront(this)
+                result.success(null)
+            }
+            "syncDirectShareShortcuts" -> {
+                @Suppress("UNCHECKED_CAST")
+                val rawPeers = call.argument<List<Map<String, Any?>>>("peers") ?: emptyList()
+                syncDirectShareShortcuts(rawPeers)
+                result.success(null)
+            }
+            "consumePendingDirectShare" -> {
+                result.success(AndroidNativeBridgeHost.consumePendingDirectShares())
+            }
+            "consumePendingClipboardPayloads" -> {
+                result.success(AndroidNativeBridgeHost.consumePendingClipboardPayloads())
+            }
+            "startPhotoSync" -> {
+                handleStartPhotoSync(result)
+            }
+            "stopPhotoSync" -> {
+                autoPhotoSyncObserver?.stop()
+                result.success(null)
+            }
+            else -> result.notImplemented()
+        }
+    }
+
+    private fun requiredPhotoSyncPermission(): String {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Manifest.permission.READ_MEDIA_IMAGES
+        } else {
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+    }
+
+    private fun handleStartPhotoSync(result: MethodChannel.Result) {
+        val perm = requiredPhotoSyncPermission()
+        if (checkSelfPermission(perm) == PackageManager.PERMISSION_GRANTED) {
+            startAutoPhotoObserver()
+            result.success(true)
+        } else {
+            pendingPhotoSyncPermResult?.success(false)
+            pendingPhotoSyncPermResult = result
+            requestPermissions(arrayOf(perm), REQUEST_CODE_PHOTO_SYNC_PERMS)
+        }
+    }
+
+    private fun startAutoPhotoObserver() {
+        if (autoPhotoSyncObserver == null) {
+            autoPhotoSyncObserver = AutoPhotoSyncObserver(
+                context = applicationContext,
+                onNewPhoto = { path -> AndroidNativeBridgeHost.notifyAutoPhotoCaptured(path) },
+                onAutoStopped = { AndroidNativeBridgeHost.notifyAutoPhotoStopped() },
+            )
+        }
+        autoPhotoSyncObserver?.start()
+    }
+
+    private fun syncDirectShareShortcuts(peers: List<Map<String, Any?>>) {
+        runCatching {
+            val existingIds = ShortcutManagerCompat.getDynamicShortcuts(this)
+                .map { it.id }
+                .filter { it.startsWith("peer_") }
+            if (existingIds.isNotEmpty()) {
+                ShortcutManagerCompat.removeDynamicShortcuts(this, existingIds)
+            }
+
+            val aliasPairs = mutableListOf<Pair<String, String>>()
+            val topPeers = peers.take(4)
+            for ((index, peer) in topPeers.withIndex()) {
+                val fp = (peer["fingerprint"] as? String)?.trim().orEmpty()
+                val alias = (peer["alias"] as? String)?.trim().orEmpty()
+                if (fp.isEmpty() || alias.isEmpty()) continue
+                aliasPairs.add(fp to alias)
+
+                val shortcutId = "peer_$fp"
+                val launchIntent = Intent(this, MainActivity::class.java).apply {
+                    action = Intent.ACTION_VIEW
+                    putExtra("target_fingerprint", fp)
+                }
+                val person = Person.Builder()
+                    .setName(alias)
+                    .setKey(fp)
+                    .build()
+                val shortcut = ShortcutInfoCompat.Builder(this, shortcutId)
+                    .setShortLabel(alias)
+                    .setLongLabel(alias)
+                    .setLongLived(true)
+                    .setRank(index)
+                    .setIcon(IconCompat.createWithResource(this, R.mipmap.ic_launcher))
+                    .setCategories(setOf("org.localsend.linksend.category.DIRECT_SHARE"))
+                    .setPerson(person)
+                    .setIntent(launchIntent)
+                    .build()
+                ShortcutManagerCompat.pushDynamicShortcut(this, shortcut)
+            }
+            AndroidNativeBridgeHost.savePeerAliases(this, aliasPairs)
         }
     }
 
@@ -367,6 +516,13 @@ class MainActivity : FlutterActivity() {
         } else if (requestCode == REQUEST_CODE_MEDIA_PERMS) {
             pendingMediaPermResult?.success(grantResults.isNotEmpty() && grantResults.all { it == PackageManager.PERMISSION_GRANTED })
             pendingMediaPermResult = null
+        } else if (requestCode == REQUEST_CODE_PHOTO_SYNC_PERMS) {
+            val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+            if (granted) {
+                startAutoPhotoObserver()
+            }
+            pendingPhotoSyncPermResult?.success(granted)
+            pendingPhotoSyncPermResult = null
         }
     }
 

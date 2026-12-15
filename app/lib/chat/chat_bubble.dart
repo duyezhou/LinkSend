@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
-import 'dart:typed_data';
 
 import 'package:file_selector/file_selector.dart' show XTypeGroup, getSaveLocation;
 import 'package:flutter/gestures.dart';
@@ -369,14 +368,14 @@ class ChatBubble extends StatelessWidget {
       } else if (pngBytes != null) {
         await Pasteboard.writeImage(pngBytes);
       } else {
-        Pasteboard.writeFiles([path]);
+        await Pasteboard.writeFiles([path]);
       }
       if (context.mounted) {
         context.showSnackBar('已复制图片到剪贴板');
       }
     } catch (e) {
       try {
-        Pasteboard.writeFiles([path]);
+        await Pasteboard.writeFiles([path]);
         if (context.mounted) context.showSnackBar('已复制图片文件到剪贴板');
       } catch (_) {
         if (context.mounted) context.showSnackBar('复制图片失败：$e');
@@ -392,7 +391,7 @@ class ChatBubble extends StatelessWidget {
         item.add(Formats.fileUri(Uri.file(path, windows: Platform.isWindows)));
         await sysClip.write([item]);
       } else {
-        Pasteboard.writeFiles([path]);
+        await Pasteboard.writeFiles([path]);
       }
       if (context.mounted) context.showSnackBar('已复制文件到剪贴板');
     } catch (e) {

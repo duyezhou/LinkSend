@@ -8,9 +8,11 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_displaymode/flutter_displaymode.dart';
 import 'package:localsend_app/chat/chat_models.dart';
 import 'package:localsend_app/chat/chat_provider.dart';
-import 'package:localsend_app/remote/remote_provider.dart';
 import 'package:localsend_app/config/refena.dart';
 import 'package:localsend_app/config/theme.dart';
+import 'package:localsend_app/desktop/context_menu_batch.dart';
+import 'package:localsend_app/desktop/desktop_ipc_bridge.dart';
+import 'package:localsend_app/desktop/drop_shelf_controller.dart';
 import 'package:localsend_app/gen/assets.gen.dart';
 import 'package:localsend_app/pages/changelog_page.dart';
 import 'package:localsend_app/pages/home_page.dart';
@@ -32,8 +34,12 @@ import 'package:localsend_app/provider/settings_provider.dart';
 import 'package:localsend_app/provider/tv_provider.dart';
 import 'package:localsend_app/provider/version_provider.dart';
 import 'package:localsend_app/provider/window_dimensions_provider.dart';
+import 'package:localsend_app/quick_share/quick_share_dialog.dart';
+import 'package:localsend_app/quick_share/quick_share_server.dart';
+import 'package:localsend_app/remote/remote_provider.dart';
 import 'package:localsend_app/util/changelog.dart';
 import 'package:localsend_app/util/i18n.dart';
+import 'package:localsend_app/util/native/android_native_bridge.dart';
 import 'package:localsend_app/util/native/autostart_helper.dart';
 import 'package:localsend_app/util/native/cache_helper.dart';
 import 'package:localsend_app/util/native/channel/android_channel.dart';
@@ -128,8 +134,10 @@ Future<RefenaContainer> preInit(List<String> args) async {
     supportsDynamicColors: dynamicColors != null,
   );
 
-  if (persistenceService.isFirstAppStart && !persistenceService.isPortableMode()) {
+  if (!persistenceService.isPortableMode() &&
+      (persistenceService.isFirstAppStart || !persistenceService.isContextMenuV21Migrated())) {
     await enableContextMenu();
+    await persistenceService.setContextMenuV21Migrated(true);
   }
 
   await initI18n();
@@ -306,6 +314,36 @@ Future<void> postInit(BuildContext context, Ref ref, bool appStart) async {
       });
 
       await setupMethodCallHandler();
+    } else if (Platform.isWindows) {
+      Future<void> openQuickShare(List<String> paths) async {
+        final navCtx = Routerino.navigatorKey.currentContext;
+        if (navCtx != null && navCtx.mounted) {
+          await QuickShareDialog.open(
+            navCtx,
+            initialMode: QuickShareMode.download,
+            initialPaths: paths,
+          );
+        }
+      }
+
+      DesktopIpcBridge.instance.onQuickShareRequested = openQuickShare;
+      DropShelfController.instance.onQuickShareRequested = openQuickShare;
+      final consumedByIpc = await DesktopIpcBridge.instance.initialize(ref);
+      await DropShelfController.instance.initialize(ref);
+
+      final args = ref.read(appArgumentsProvider);
+      final parsedDesktopSend = parseDesktopSendArgs(args);
+      if (parsedDesktopSend != null && !parsedDesktopSend.isEmpty) {
+        if (!consumedByIpc) {
+          await DesktopIpcBridge.instance.dispatchSendRequest(parsedDesktopSend);
+        }
+      } else {
+        await ref.global.dispatchAsync(
+          _HandleAppStartArgumentsAction(
+            args: args,
+          ),
+        );
+      }
     } else {
       final args = ref.read(appArgumentsProvider);
       await ref.global.dispatchAsync(
@@ -313,6 +351,9 @@ Future<void> postInit(BuildContext context, Ref ref, bool appStart) async {
           args: args,
         ),
       );
+      if (Platform.isAndroid) {
+        await AndroidNativeBridge.instance.initialize(ref);
+      }
     }
   }
 

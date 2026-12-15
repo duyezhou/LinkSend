@@ -268,8 +268,22 @@ class RemoteService extends Notifier<RemoteState> {
     );
 
     chatService.setPendingTrustRequest(trustRequest);
-    // ignore: use_build_context_synchronously, unawaited_futures
-    ChatTrustDialog.show(Routerino.context, trustRequest);
+    unawaited(
+      // ignore: use_build_context_synchronously
+      ChatTrustDialog.show(Routerino.context, trustRequest).then(
+        (_) {
+          if (!completer.isCompleted) {
+            trustRequest.onDecline();
+          }
+        },
+        onError: (Object e, StackTrace st) {
+          _logger.warning('Failed to display remote pairing ChatTrustDialog', e, st);
+          if (!completer.isCompleted) {
+            trustRequest.onDecline();
+          }
+        },
+      ),
+    );
     return completer.future;
   }
 

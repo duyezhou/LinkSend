@@ -24,6 +24,10 @@ SetCompressor /SOLID lzma
 !insertmacro MUI_LANGUAGE "English"
 
 Section "Install"
+  nsExec::ExecToStack 'taskkill /F /IM LinkSend.exe'
+  Pop $0
+  Pop $1
+  Sleep 400
   SetOutPath "$INSTDIR"
   File /r "D:\UniDesk\app\build\windows\x64\runner\Release\*"
 
@@ -40,14 +44,21 @@ Section "Install"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\LinkSend" "DisplayIcon" "$INSTDIR\LinkSend.exe"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\LinkSend" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\LinkSend" "Publisher" "LinkSend"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\LinkSend" "DisplayVersion" "2.0.3"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\LinkSend" "DisplayVersion" "2.1.0"
 SectionEnd
 
 Section "Uninstall"
+  nsExec::ExecToStack 'taskkill /F /IM LinkSend.exe'
+  Pop $0
+  Pop $1
+  Sleep 400
   Delete "$DESKTOP\LinkSend.lnk"
   RMDir /r "$SMPROGRAMS\LinkSend"
   RMDir /r "$INSTDIR"
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "LinkSend"
   DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\LinkSend"
   DeleteRegKey HKCU "Software\LinkSend"
+  DeleteRegKey HKCU "Software\Classes\*\shell\LinkSend"
+  DeleteRegKey HKCU "Software\Classes\Directory\shell\LinkSend"
+  DeleteRegKey HKCU "Software\Classes\LinkSend.ContextMenu"
 SectionEnd
