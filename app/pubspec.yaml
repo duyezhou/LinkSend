@@ -3,7 +3,7 @@ description: LinkSend - Cross-platform LAN chat, file transfer & relay-free remo
 publish_to: "none"
 resolution: workspace
 
-version: 2.1.0+704
+version: 2.1.1+705
 
 environment:
   flutter: ^3.41.0

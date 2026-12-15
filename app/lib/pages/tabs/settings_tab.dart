@@ -15,6 +15,7 @@ import 'package:localsend_app/pages/tabs/settings_tab_controller.dart';
 import 'package:localsend_app/provider/network/server/server_provider.dart';
 import 'package:localsend_app/provider/persistence_provider.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
+import 'package:localsend_app/provider/update_provider.dart';
 import 'package:localsend_app/provider/version_provider.dart';
 import 'package:localsend_app/remote/widgets/remote_settings_section.dart';
 import 'package:localsend_app/util/alias_generator.dart';
@@ -32,6 +33,7 @@ import 'package:localsend_app/widget/dialogs/quick_save_from_favorites_notice.da
 import 'package:localsend_app/widget/dialogs/quick_save_notice.dart';
 import 'package:localsend_app/widget/dialogs/text_field_tv.dart';
 import 'package:localsend_app/widget/dialogs/text_field_with_actions.dart';
+import 'package:localsend_app/widget/dialogs/update_dialog.dart';
 import 'package:localsend_app/widget/labeled_checkbox.dart';
 import 'package:localsend_app/widget/local_send_logo.dart';
 import 'package:localsend_app/widget/responsive_list_view.dart';
@@ -559,6 +561,7 @@ class SettingsTab extends StatelessWidget {
                 ),
               ],
             ),
+            const _AppUpdateSettingsSection(),
             _SettingsSection(
               title: t.settingsTab.other.title,
               padding: const EdgeInsets.only(bottom: 0),
@@ -1004,6 +1007,94 @@ class _AndroidStorageAndQuickSendSectionState extends State<_AndroidStorageAndQu
               ),
             ),
           ],
+        ),
+      ],
+    );
+  }
+}
+
+class _AppUpdateSettingsSection extends StatelessWidget {
+  const _AppUpdateSettingsSection();
+
+  @override
+  Widget build(BuildContext context) {
+    final updateState = context.ref.watch(appUpdateProvider);
+    final updateNotifier = context.ref.notifier(appUpdateProvider);
+    final versionAsync = context.ref.watch(versionProvider);
+    final currentVersionText = versionAsync.maybeWhen(
+      data: (v) => 'v${v.version}',
+      orElse: () => '',
+    );
+
+    final String statusLabel;
+    final String buttonLabel;
+    switch (updateState.status) {
+      case AppUpdateStatus.checking:
+        statusLabel = '正在检查更新...';
+        buttonLabel = '检查中';
+      case AppUpdateStatus.upToDate:
+        statusLabel = '当前已是最新版本${currentVersionText.isNotEmpty ? ' ($currentVersionText)' : ''}';
+        buttonLabel = '重新检查';
+      case AppUpdateStatus.available:
+        statusLabel = '发现新版本 v${updateState.release?.version ?? ''}';
+        buttonLabel = '立即更新';
+      case AppUpdateStatus.downloading:
+        final pct = updateState.downloadProgress;
+        statusLabel = pct != null ? '正在下载更新 (${(pct * 100).toStringAsFixed(0)}%)' : '正在下载更新...';
+        buttonLabel = '查看进度';
+      case AppUpdateStatus.readyToInstall:
+        statusLabel = '新版本 v${updateState.release?.version ?? ''} 已下载就绪';
+        buttonLabel = '立即安装';
+      case AppUpdateStatus.installing:
+        statusLabel = '正在启动安装程序...';
+        buttonLabel = '安装中';
+      case AppUpdateStatus.error:
+        statusLabel = '更新检查失败，可重试';
+        buttonLabel = '重试检查';
+      case AppUpdateStatus.idle:
+        statusLabel = '检查更新${currentVersionText.isNotEmpty ? ' ($currentVersionText)' : ''}';
+        buttonLabel = '检查更新';
+    }
+
+    return _SettingsSection(
+      title: '软件更新',
+      children: [
+        _BooleanEntry(
+          label: '自动更新',
+          description: '开启后将在启动时自动检测并下载最新版本；关闭后仅在手动检查时更新',
+          value: updateState.autoUpdateEnabled,
+          onChanged: (value) async {
+            await updateNotifier.setAutoUpdateEnabled(value);
+          },
+        ),
+        _ButtonEntry(
+          label: statusLabel,
+          buttonLabel: buttonLabel,
+          onTap: () async {
+            if (updateState.status == AppUpdateStatus.checking ||
+                updateState.status == AppUpdateStatus.installing) {
+              return;
+            }
+            if (updateState.status == AppUpdateStatus.available ||
+                updateState.status == AppUpdateStatus.downloading ||
+                updateState.status == AppUpdateStatus.readyToInstall) {
+              await UpdateDialog.open(context);
+              return;
+            }
+            final release = await updateNotifier.checkForUpdates(manual: true);
+            if (!context.mounted) return;
+            if (release != null) {
+              await UpdateDialog.open(context);
+            } else {
+              final latestState = context.ref.read(appUpdateProvider);
+              final msg = latestState.status == AppUpdateStatus.error
+                  ? (latestState.errorMessage ?? '检查更新失败')
+                  : '当前已是最新版本';
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text(msg)),
+              );
+            }
+          },
         ),
       ],
     );

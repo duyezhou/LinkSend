@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:localsend_app/pages/debug/debug_page.dart';
 import 'package:localsend_app/pages/donation/donation_page.dart';
+import 'package:localsend_app/provider/update_provider.dart';
 import 'package:localsend_app/provider/version_provider.dart';
+import 'package:localsend_app/widget/dialogs/update_dialog.dart';
 import 'package:localsend_app/widget/local_send_logo.dart';
 import 'package:localsend_app/widget/responsive_list_view.dart';
 import 'package:refena_flutter/refena_flutter.dart';
@@ -97,6 +99,33 @@ class AboutPage extends StatelessWidget {
             runSpacing: 10,
             alignment: WrapAlignment.center,
             children: [
+              FilledButton.icon(
+                onPressed: () async {
+                  final notifier = context.ref.notifier(appUpdateProvider);
+                  final current = context.ref.read(appUpdateProvider);
+                  if (current.status == AppUpdateStatus.available ||
+                      current.status == AppUpdateStatus.downloading ||
+                      current.status == AppUpdateStatus.readyToInstall) {
+                    await UpdateDialog.open(context);
+                    return;
+                  }
+                  final release = await notifier.checkForUpdates(manual: true);
+                  if (!context.mounted) return;
+                  if (release != null) {
+                    await UpdateDialog.open(context);
+                  } else {
+                    final latestState = context.ref.read(appUpdateProvider);
+                    final msg = latestState.status == AppUpdateStatus.error
+                        ? (latestState.errorMessage ?? '检查更新失败')
+                        : '当前已是最新版本';
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text(msg)),
+                    );
+                  }
+                },
+                icon: const Icon(Icons.system_update_alt_rounded, size: 18),
+                label: const Text('检查更新'),
+              ),
               FilledButton.tonalIcon(
                 onPressed: () async {
                   await context.push(() => const DonationPage());

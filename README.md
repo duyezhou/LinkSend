@@ -41,17 +41,19 @@
 - **端到端加密与防伪造校验**：全程采用 `TLS 1.3` 加密传输，双端绑定 `X.509 SHA-256` 证书指纹，所有远控会话通过 `HMAC-SHA256` 时间戳防重放签名鉴权。
 - **桌面端常驻体验**：默认支持开机自动启动与点击关闭按钮最小化至系统右下角托盘（均可在「设置 → 常规」内自由切换为直接退出或静默自启）。
 
+- **应用内自动更新**：支持在「设置 → 软件更新」中开关自动更新与手动检查更新；Windows 安装版支持静默覆盖并自动重启，便携版保留 `settings.json` 自动替换升级，Android 支持一键下载并调起系统安装器。
+
 ---
 
 ## 下载安装
 
-前往 [**GitHub Releases**](../../releases) 下载最新正式版安装包（当前版本 `v2.1.0`）：
+前往 [**GitHub Releases**](../../releases) 下载最新正式版安装包（当前版本 `v2.1.1`）：
 
 | 平台 | 安装包文件 | 说明 |
 | :--- | :--- | :--- |
-| **Windows x64 安装版** | `LinkSend-v2.1.0-Windows-x64-Setup.exe` | NSIS 向导安装程序，自动创建桌面/开始菜单快捷方式、右键菜单并配置开机自启 |
-| **Windows x64 便携版** | `LinkSend-v2.1.0-Windows-x64-Portable.zip` | 免安装解压即用 |
-| **Android ARM64** | `LinkSend-v2.1.0-Android-arm64.apk` | 独立包名 `org.localsend.linksend`，支持与原版 LocalSend 共存 |
+| **Windows x64 安装版** | `LinkSend-v2.1.1-Windows-x64-Setup.exe` | NSIS 向导安装程序，自动创建桌面/开始菜单快捷方式、右键菜单并配置开机自启 |
+| **Windows x64 便携版** | `LinkSend-v2.1.1-Windows-x64-Portable.zip` | 免安装解压即用 |
+| **Android ARM64** | `LinkSend-v2.1.1-Android-arm64.apk` | 独立包名 `org.localsend.linksend`，支持与原版 LocalSend 共存 |
 
 ---
 

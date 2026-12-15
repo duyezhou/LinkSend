@@ -100,6 +100,8 @@ const _enableDropShelfKey = 'ls_enable_drop_shelf';
 const _dropShelfEdgeKey = 'ls_drop_shelf_edge';
 const _quickSendTargetFpKey = 'ls_quick_send_target_fp';
 const _contextMenuV21MigratedKey = 'ls_context_menu_v21_migrated';
+const _autoUpdateEnabledKey = 'ls_auto_update_enabled';
+const _skippedUpdateVersionKey = 'ls_skipped_update_version';
 
 final persistenceProvider = Provider<PersistenceService>((ref) {
   throw Exception('persistenceProvider not initialized');
@@ -663,6 +665,28 @@ class PersistenceService {
 
   Future<void> setContextMenuV21Migrated(bool migrated) async {
     await _prefs.setBool(_contextMenuV21MigratedKey, migrated);
+  }
+
+  bool getAutoUpdateEnabled() {
+    return _prefs.getBool(_autoUpdateEnabledKey) ?? true;
+  }
+
+  Future<void> setAutoUpdateEnabled(bool enabled) async {
+    await _prefs.setBool(_autoUpdateEnabledKey, enabled);
+  }
+
+  String? getSkippedUpdateVersion() {
+    final val = _prefs.getString(_skippedUpdateVersionKey)?.trim();
+    return (val == null || val.isEmpty) ? null : val;
+  }
+
+  Future<void> setSkippedUpdateVersion(String? version) async {
+    final clean = version?.trim();
+    if (clean == null || clean.isEmpty) {
+      await _prefs.remove(_skippedUpdateVersionKey);
+    } else {
+      await _prefs.setString(_skippedUpdateVersionKey, clean);
+    }
   }
 
   Future<void> clear() async {

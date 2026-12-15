@@ -32,6 +32,7 @@ import 'package:localsend_app/provider/purchase_provider.dart';
 import 'package:localsend_app/provider/selection/selected_sending_files_provider.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
 import 'package:localsend_app/provider/tv_provider.dart';
+import 'package:localsend_app/provider/update_provider.dart';
 import 'package:localsend_app/provider/version_provider.dart';
 import 'package:localsend_app/provider/window_dimensions_provider.dart';
 import 'package:localsend_app/quick_share/quick_share_dialog.dart';
@@ -54,6 +55,7 @@ import 'package:localsend_app/util/notification_strings.dart';
 import 'package:localsend_app/util/ui/dynamic_colors.dart';
 import 'package:localsend_app/util/ui/snackbar.dart';
 import 'package:localsend_app/widget/dialogs/local_network_dialog.dart';
+import 'package:localsend_app/widget/dialogs/update_dialog.dart';
 import 'package:localsend_app/widget/dialogs/whats_new_dialog.dart';
 import 'package:localsend_isolates/isolate.dart';
 import 'package:localsend_isolates/model/dto/file_dto.dart';
@@ -426,6 +428,21 @@ Future<void> postInit(BuildContext context, Ref ref, bool appStart) async {
     ref.redux(purchaseProvider).dispatchAsync(InitPurchaseStream());
   }
   // [FOSS_REMOVE_END]
+
+  if (appStart && ref.read(persistenceProvider).getAutoUpdateEnabled()) {
+    unawaited(
+      Future<void>.delayed(const Duration(seconds: 3), () async {
+        final release = await ref
+            .notifier(appUpdateProvider)
+            .checkForUpdates(manual: false, autoDownload: true);
+        if (release == null) return;
+        final navCtx = Routerino.navigatorKey.currentContext;
+        if (navCtx != null && navCtx.mounted) {
+          await UpdateDialog.open(navCtx);
+        }
+      }),
+    );
+  }
 }
 
 class _HandleShareIntentAction extends AsyncGlobalAction {
