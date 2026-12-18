@@ -267,6 +267,12 @@ class MainActivity : FlutterActivity() {
                 autoPhotoSyncObserver?.stop()
                 result.success(null)
             }
+            "triggerMessageAlert" -> {
+                val playSound = call.argument<Boolean>("sound") ?: false
+                val vibrate = call.argument<Boolean>("vibrate") ?: false
+                AndroidNativeBridgeHost.triggerMessageAlert(this, playSound, vibrate)
+                result.success(null)
+            }
             else -> result.notImplemented()
         }
     }

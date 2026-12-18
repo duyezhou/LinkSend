@@ -50,6 +50,15 @@ class DesktopIpcBridge {
     return false;
   }
 
+  Future<void> playMessageAlertSound() async {
+    if (!Platform.isWindows) return;
+    try {
+      await _channel.invokeMethod<void>('playMessageAlertSound');
+    } catch (e) {
+      _logger.fine('playMessageAlertSound failed: $e');
+    }
+  }
+
   Future<dynamic> _handleNativeCall(MethodCall call) async {
     if (call.method == 'onSendFiles') {
       final request = _parseChannelPayload(call.arguments);

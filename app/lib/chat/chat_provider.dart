@@ -8,6 +8,7 @@ import 'package:localsend_app/desktop/drop_shelf_controller.dart';
 import 'package:localsend_app/model/cross_file.dart';
 import 'package:localsend_app/provider/device_info_provider.dart';
 import 'package:localsend_app/provider/http_provider.dart';
+import 'package:localsend_app/provider/message_alert_provider.dart';
 import 'package:localsend_app/provider/network/nearby_devices_provider.dart';
 import 'package:localsend_app/remote/remote_client.dart';
 import 'package:localsend_app/remote/remote_models.dart';
@@ -1423,6 +1424,7 @@ class ChatService extends Notifier<ChatState> {
     final existingMessages = List<ChatMessage>.from(state.messagesByPeer[normFp] ?? const []);
     // Deduplicate by message ID
     final existingIdx = existingMessages.indexWhere((m) => m.id == message.id);
+    final isNewMessage = existingIdx < 0;
     if (existingIdx >= 0) {
       existingMessages[existingIdx] = message;
     } else {
@@ -1461,6 +1463,10 @@ class ChatService extends Notifier<ChatState> {
       peers: nextPeers,
       messagesByPeer: nextMessagesByPeer,
     );
+
+    if (isNewMessage && message.direction == ChatMessageDirection.received) {
+      unawaited(ref.notifier(messageAlertProvider).notifyIncomingMessage());
+    }
 
     await Future.wait([
       _storage.savePeers(nextPeers),

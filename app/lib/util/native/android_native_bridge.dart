@@ -199,6 +199,21 @@ class AndroidNativeBridge {
     }
   }
 
+  Future<void> triggerMessageAlert({
+    required bool sound,
+    required bool vibrate,
+  }) async {
+    if (!_isAndroid || (!sound && !vibrate)) return;
+    try {
+      await _channel.invokeMethod<void>('triggerMessageAlert', {
+        'sound': sound,
+        'vibrate': vibrate,
+      });
+    } catch (e) {
+      _logger.fine('triggerMessageAlert failed: $e');
+    }
+  }
+
   Future<dynamic> _handleNativeCall(MethodCall call) async {
     switch (call.method) {
       case 'onDirectShare':

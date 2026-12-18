@@ -102,6 +102,8 @@ const _quickSendTargetFpKey = 'ls_quick_send_target_fp';
 const _contextMenuV21MigratedKey = 'ls_context_menu_v21_migrated';
 const _autoUpdateEnabledKey = 'ls_auto_update_enabled';
 const _skippedUpdateVersionKey = 'ls_skipped_update_version';
+const _messageAlertSoundKey = 'ls_message_alert_sound';
+const _messageAlertVibrationKey = 'ls_message_alert_vibration';
 
 final persistenceProvider = Provider<PersistenceService>((ref) {
   throw Exception('persistenceProvider not initialized');
@@ -113,6 +115,9 @@ class PersistenceService {
   final bool isFirstAppStart;
 
   PersistenceService._(this._prefs, this.isFirstAppStart);
+
+  @visibleForTesting
+  PersistenceService.forTest(this._prefs, {this.isFirstAppStart = false});
 
   static Future<PersistenceService> initialize({
     required bool supportsDynamicColors,
@@ -687,6 +692,22 @@ class PersistenceService {
     } else {
       await _prefs.setString(_skippedUpdateVersionKey, clean);
     }
+  }
+
+  bool getMessageAlertSoundEnabled() {
+    return _prefs.getBool(_messageAlertSoundKey) ?? true;
+  }
+
+  Future<void> setMessageAlertSoundEnabled(bool enabled) async {
+    await _prefs.setBool(_messageAlertSoundKey, enabled);
+  }
+
+  bool getMessageAlertVibrationEnabled() {
+    return _prefs.getBool(_messageAlertVibrationKey) ?? true;
+  }
+
+  Future<void> setMessageAlertVibrationEnabled(bool enabled) async {
+    await _prefs.setBool(_messageAlertVibrationKey, enabled);
   }
 
   Future<void> clear() async {

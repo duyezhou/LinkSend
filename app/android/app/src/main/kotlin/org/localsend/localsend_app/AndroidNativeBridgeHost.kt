@@ -5,9 +5,19 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
+import android.media.AudioManager
+import android.media.Ringtone
+import android.media.RingtoneManager
+import android.media.ToneGenerator
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.VibrationAttributes
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import android.provider.Settings
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import io.flutter.plugin.common.MethodChannel
@@ -30,6 +40,9 @@ object AndroidNativeBridgeHost {
 
     @Volatile
     private var dartReady: Boolean = false
+
+    @Volatile
+    private var activeAlertRingtone: Ringtone? = null
 
     fun attachChannel(methodChannel: MethodChannel) {
         channel = methodChannel
@@ -208,6 +221,76 @@ object AndroidNativeBridgeHost {
                 .setContentIntent(openPending)
                 .build()
             nm.notify(ALERT_NOTIF_ID, notif)
+        }
+    }
+
+    fun triggerMessageAlert(context: Context, playSound: Boolean, vibrate: Boolean) {
+        val appCtx = context.applicationContext
+        if (playSound) {
+            runCatching {
+                val audioManager = appCtx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                val ringerMode = audioManager?.ringerMode ?: AudioManager.RINGER_MODE_NORMAL
+                if (ringerMode == AudioManager.RINGER_MODE_NORMAL) {
+                    val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                        ?: Settings.System.DEFAULT_NOTIFICATION_URI
+                    val ringtone = RingtoneManager.getRingtone(appCtx, uri)
+                    if (ringtone != null) {
+                        runCatching { activeAlertRingtone?.stop() }
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                            ringtone.audioAttributes = AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_NOTIFICATION_COMMUNICATION_INSTANT)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                .build()
+                        }
+                        activeAlertRingtone = ringtone
+                        ringtone.play()
+                    } else {
+                        val tg = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 85)
+                        tg.startTone(ToneGenerator.TONE_PROP_BEEP2, 220)
+                        mainHandler.postDelayed({ runCatching { tg.release() } }, 350L)
+                    }
+                }
+            }
+        }
+        if (vibrate) {
+            runCatching {
+                val vibrator: Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    val vm = appCtx.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+                    vm?.defaultVibrator
+                } else {
+                    @Suppress("DEPRECATION")
+                    appCtx.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+                }
+                if (vibrator != null && vibrator.hasVibrator()) {
+                    val timings = longArrayOf(0L, 140L, 90L, 140L)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        val effect = VibrationEffect.createWaveform(
+                            timings,
+                            intArrayOf(0, VibrationEffect.DEFAULT_AMPLITUDE, 0, VibrationEffect.DEFAULT_AMPLITUDE),
+                            -1
+                        )
+                        val attrs = VibrationAttributes.Builder()
+                            .setUsage(VibrationAttributes.USAGE_NOTIFICATION)
+                            .build()
+                        vibrator.vibrate(effect, attrs)
+                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        val effect = VibrationEffect.createWaveform(
+                            timings,
+                            intArrayOf(0, VibrationEffect.DEFAULT_AMPLITUDE, 0, VibrationEffect.DEFAULT_AMPLITUDE),
+                            -1
+                        )
+                        val audioAttrs = AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_NOTIFICATION_COMMUNICATION_INSTANT)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                        @Suppress("DEPRECATION")
+                        vibrator.vibrate(effect, audioAttrs)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        vibrator.vibrate(timings, -1)
+                    }
+                }
+            }
         }
     }
 

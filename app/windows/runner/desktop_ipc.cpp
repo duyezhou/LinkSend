@@ -1,9 +1,12 @@
 #include "desktop_ipc.h"
 
+#include <mmsystem.h>
 #include <sddl.h>
 #include <flutter/standard_method_codec.h>
 
 #include <algorithm>
+#include <cmath>
+#include <cstdint>
 #include <cstring>
 
 namespace linksend {
@@ -22,6 +25,83 @@ std::wstring TrimWhitespace(const std::wstring& input) {
 bool EqualsIgnoreCase(const std::wstring& a, const std::wstring& b) {
   if (a.size() != b.size()) return false;
   return _wcsicmp(a.c_str(), b.c_str()) == 0;
+}
+
+const std::vector<uint8_t>& GetMessageAlertWav() {
+  static const std::vector<uint8_t> kWav = []() {
+    constexpr uint32_t kSampleRate = 44100;
+    constexpr uint32_t kTotalSamples = 14112;  // ~320 ms
+    constexpr uint32_t kDataBytes = kTotalSamples * 2;
+    constexpr double kTwoPi = 6.28318530717958647692;
+
+    std::vector<uint8_t> buf;
+    buf.reserve(44 + kDataBytes);
+
+    auto append_u16 = [&](uint16_t v) {
+      buf.push_back(static_cast<uint8_t>(v & 0xFF));
+      buf.push_back(static_cast<uint8_t>((v >> 8) & 0xFF));
+    };
+    auto append_u32 = [&](uint32_t v) {
+      buf.push_back(static_cast<uint8_t>(v & 0xFF));
+      buf.push_back(static_cast<uint8_t>((v >> 8) & 0xFF));
+      buf.push_back(static_cast<uint8_t>((v >> 16) & 0xFF));
+      buf.push_back(static_cast<uint8_t>((v >> 24) & 0xFF));
+    };
+    auto append_tag = [&](const char tag[4]) {
+      for (int i = 0; i < 4; ++i) buf.push_back(static_cast<uint8_t>(tag[i]));
+    };
+
+    append_tag("RIFF");
+    append_u32(36 + kDataBytes);
+    append_tag("WAVE");
+    append_tag("fmt ");
+    append_u32(16);
+    append_u16(1);               // PCM
+    append_u16(1);               // Mono
+    append_u32(kSampleRate);
+    append_u32(kSampleRate * 2); // ByteRate
+    append_u16(2);               // BlockAlign
+    append_u16(16);              // BitsPerSample
+    append_tag("data");
+    append_u32(kDataBytes);
+
+    for (uint32_t i = 0; i < kTotalSamples; ++i) {
+      const double t = static_cast<double>(i) / static_cast<double>(kSampleRate);
+      // Two-note ascending chime (A5 -> E6) with smooth attack and decay.
+      const double attack1 = std::min(1.0, t / 0.006);
+      const double env1 = attack1 * std::exp(-t * 20.0);
+      const double tone1 =
+          0.85 * std::sin(kTwoPi * 880.0 * t) +
+          0.15 * std::sin(kTwoPi * 1760.0 * t);
+
+      double tone2_weighted = 0.0;
+      const double t2 = t - 0.095;
+      if (t2 >= 0.0) {
+        const double attack2 = std::min(1.0, t2 / 0.006);
+        const double env2 = attack2 * std::exp(-t2 * 13.5);
+        const double tone2 =
+            0.88 * std::sin(kTwoPi * 1318.51 * t2) +
+            0.12 * std::sin(kTwoPi * 2637.02 * t2);
+        tone2_weighted = env2 * tone2 * 0.46;
+      }
+
+      const double tail = std::min(1.0, static_cast<double>(kTotalSamples - 1 - i) / 441.0);
+      const double sample = std::clamp((env1 * tone1 * 0.42 + tone2_weighted) * tail, -1.0, 1.0);
+      const int16_t pcm = static_cast<int16_t>(std::lround(sample * 32767.0));
+      append_u16(static_cast<uint16_t>(pcm));
+    }
+
+    return buf;
+  }();
+  return kWav;
+}
+
+void PlayMessageAlertChime() {
+  const auto& wav = GetMessageAlertWav();
+  if (!::PlaySoundW(reinterpret_cast<LPCWSTR>(wav.data()), nullptr,
+                    SND_MEMORY | SND_ASYNC | SND_NODEFAULT)) {
+    ::MessageBeep(MB_OK);
+  }
 }
 
 }  // namespace
@@ -367,6 +447,12 @@ void DesktopIpcHost::HandleMethodCall(
     payload[flutter::EncodableValue("paths")] =
         flutter::EncodableValue(encoded_paths);
     result->Success(flutter::EncodableValue(payload));
+    return;
+  }
+
+  if (call.method_name() == "playMessageAlertSound") {
+    PlayMessageAlertChime();
+    result->Success(flutter::EncodableValue(true));
     return;
   }
 

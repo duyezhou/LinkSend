@@ -12,6 +12,7 @@ import 'package:localsend_app/pages/changelog_page.dart';
 import 'package:localsend_app/pages/donation/donation_page.dart';
 import 'package:localsend_app/pages/settings/network_interfaces_page.dart';
 import 'package:localsend_app/pages/tabs/settings_tab_controller.dart';
+import 'package:localsend_app/provider/message_alert_provider.dart';
 import 'package:localsend_app/provider/network/server/server_provider.dart';
 import 'package:localsend_app/provider/persistence_provider.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
@@ -188,6 +189,7 @@ class SettingsTab extends StatelessWidget {
                 ),
               ],
             ),
+            const _MessageAlertSettingsSection(),
             const RemoteSettingsSection(),
             if (checkPlatform([TargetPlatform.windows])) const _DropShelfSettingsSection(),
             if (checkPlatform([TargetPlatform.android])) const _AndroidStorageAndQuickSendSection(),
@@ -1008,6 +1010,75 @@ class _AndroidStorageAndQuickSendSectionState extends State<_AndroidStorageAndQu
             ),
           ],
         ),
+      ],
+    );
+  }
+}
+
+class _MessageAlertSettingsSection extends StatelessWidget {
+  const _MessageAlertSettingsSection();
+
+  @override
+  Widget build(BuildContext context) {
+    final alertState = context.ref.watch(messageAlertProvider);
+    final alertNotifier = context.ref.notifier(messageAlertProvider);
+    final isAndroid = checkPlatform([TargetPlatform.android]);
+
+    return _SettingsSection(
+      title: '消息提醒',
+      children: [
+        if (isAndroid) ...[
+          _BooleanEntry(
+            label: '声音提醒',
+            description: '收到新消息或文件时播放提示音',
+            value: alertState.soundEnabled,
+            onChanged: (value) async {
+              await alertNotifier.setSoundEnabled(value);
+              if (value) {
+                unawaited(alertNotifier.previewAlert(sound: true, vibrate: false));
+              }
+            },
+          ),
+          _BooleanEntry(
+            label: '震动提醒',
+            description: '收到新消息或文件时触发震动反馈',
+            value: alertState.vibrationEnabled,
+            onChanged: (value) async {
+              await alertNotifier.setVibrationEnabled(value);
+              if (value) {
+                unawaited(alertNotifier.previewAlert(sound: false, vibrate: true));
+              }
+            },
+          ),
+          if (alertState.soundEnabled || alertState.vibrationEnabled)
+            _ButtonEntry(
+              label: '测试当前提醒效果',
+              buttonLabel: '测试提醒',
+              onTap: () {
+                unawaited(alertNotifier.previewAlert());
+              },
+            ),
+        ] else ...[
+          _BooleanEntry(
+            label: '收到消息声音提醒',
+            description: '收到文字、链接、图片或文件消息时播放提示音',
+            value: alertState.soundEnabled,
+            onChanged: (value) async {
+              await alertNotifier.setSoundEnabled(value);
+              if (value) {
+                unawaited(alertNotifier.previewAlert(sound: true, vibrate: false));
+              }
+            },
+          ),
+          if (alertState.soundEnabled)
+            _ButtonEntry(
+              label: '试听消息提示音',
+              buttonLabel: '试听',
+              onTap: () {
+                unawaited(alertNotifier.previewAlert(sound: true, vibrate: false));
+              },
+            ),
+        ],
       ],
     );
   }

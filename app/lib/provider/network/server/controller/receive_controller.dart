@@ -17,6 +17,7 @@ import 'package:localsend_app/provider/favorites_provider.dart';
 import 'package:localsend_app/provider/file_transfer_provider.dart';
 import 'package:localsend_app/provider/http_provider.dart';
 import 'package:localsend_app/provider/logging/discovery_logs_provider.dart';
+import 'package:localsend_app/provider/message_alert_provider.dart';
 import 'package:localsend_app/provider/network/send_provider.dart';
 import 'package:localsend_app/provider/network/server/server_provider.dart';
 import 'package:localsend_app/provider/network/server/server_utils.dart';
@@ -362,6 +363,7 @@ class ReceiveController {
         });
 
         chatService.setPendingTrustRequest(trustRequest);
+        unawaited(server.ref.notifier(messageAlertProvider).notifyIncomingMessage());
         unawaited(
           ChatTrustDialog.show(
             // ignore: use_build_context_synchronously
@@ -403,6 +405,7 @@ class ReceiveController {
     }
 
     if (quickSave) {
+      unawaited(server.ref.notifier(messageAlertProvider).notifyIncomingMessage());
       // Push before accepting: the permission request in [acceptFileRequest] may block for a while.
       // ignore: use_build_context_synchronously, unawaited_futures
       Routerino.context.pushImmediately(
@@ -419,6 +422,8 @@ class ReceiveController {
       });
       return;
     }
+
+    unawaited(server.ref.notifier(messageAlertProvider).notifyIncomingMessage());
 
     if (checkPlatformHasTray() && (await windowManager.isMinimized() || !(await windowManager.isVisible()) || !(await windowManager.isFocused()))) {
       await showFromTray();
