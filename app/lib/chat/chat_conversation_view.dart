@@ -9,6 +9,9 @@ import 'package:localsend_app/chat/chat_bubble.dart';
 import 'package:localsend_app/chat/chat_drop_zone.dart';
 import 'package:localsend_app/chat/chat_models.dart';
 import 'package:localsend_app/chat/chat_provider.dart';
+import 'package:localsend_app/chat/recent_downloads_sheet.dart';
+import 'package:localsend_app/clipboard/clipboard_history_sheet.dart';
+import 'package:localsend_app/clipboard/clipboard_sync_provider.dart';
 import 'package:localsend_app/desktop/desktop_ipc_bridge.dart';
 import 'package:localsend_app/model/cross_file.dart';
 import 'package:localsend_app/provider/network/nearby_devices_provider.dart';
@@ -380,14 +383,19 @@ class _ChatConversationViewState extends State<ChatConversationView> with Refena
     _scrollToBottom();
   }
 
-  Future<void> _pickAndSendFiles() async {
-    final target = _resolveOnlineDevice();
-    if (target == null) {
-      if (mounted) {
-        context.showSnackBar('对方当前不在线');
-      }
-      return;
+  Future<void> _sendLocalPaths(Device target, List<String> paths) async {
+    if (paths.isEmpty) return;
+    final files = <CrossFile>[];
+    for (final path in paths) {
+      files.add(await CrossFileConverters.convertXFile(XFile(path)));
     }
+    if (files.isNotEmpty) {
+      await ref.notifier(chatProvider).sendFiles(target: target, files: files);
+      _scrollToBottom();
+    }
+  }
+
+  Future<void> _pickAndSendFilesFromSystem(Device target) async {
     final picked = await openFiles();
     if (picked.isEmpty) {
       return;
@@ -399,6 +407,50 @@ class _ChatConversationViewState extends State<ChatConversationView> with Refena
     if (files.isNotEmpty) {
       await ref.notifier(chatProvider).sendFiles(target: target, files: files);
       _scrollToBottom();
+    }
+  }
+
+  Future<void> _pickAndSendFiles() async {
+    final target = _resolveOnlineDevice();
+    if (target == null) {
+      if (mounted) {
+        context.showSnackBar('对方当前不在线');
+      }
+      return;
+    }
+    if (Platform.isAndroid) {
+      final selectedPaths = await showRecentDownloadsSheet(
+        context: context,
+        onOpenSystemPicker: () => _pickAndSendFilesFromSystem(target),
+      );
+      if (selectedPaths != null && selectedPaths.isNotEmpty) {
+        await _sendLocalPaths(target, selectedPaths);
+      }
+      return;
+    }
+    await _pickAndSendFilesFromSystem(target);
+  }
+
+  Future<void> _openClipboardHistoryForInput() async {
+    final clipState = ref.read(clipboardSyncProvider);
+    if (!clipState.historyEnabled && clipState.history.isEmpty) {
+      if (mounted) {
+        context.showSnackBar('请先在「设置 → 剪贴板同步与历史」中开启加密剪贴板历史');
+      }
+      return;
+    }
+    final picked = await showClipboardHistorySheet(context: context, insertMode: true);
+    if (picked != null && picked.isNotEmpty && mounted) {
+      final current = _textController.text;
+      final selection = _textController.selection;
+      if (selection.isValid && selection.start >= 0 && selection.end >= selection.start) {
+        final next = current.replaceRange(selection.start, selection.end, picked);
+        _textController.text = next;
+        _textController.selection = TextSelection.collapsed(offset: selection.start + picked.length);
+      } else {
+        _textController.text = '$current$picked';
+        _textController.selection = TextSelection.collapsed(offset: _textController.text.length);
+      }
     }
   }
 
@@ -737,10 +789,13 @@ class _ChatConversationViewState extends State<ChatConversationView> with Refena
                       icon: const Icon(Icons.attach_file_rounded),
                       onPressed: _pickAndSendFiles,
                     ),
-                    IconButton(
-                      tooltip: '粘贴剪贴板（文字/链接/截图/文件）',
-                      icon: const Icon(Icons.content_paste_go_rounded),
-                      onPressed: _handleSmartPaste,
+                    GestureDetector(
+                      onLongPress: () => unawaited(_openClipboardHistoryForInput()),
+                      child: IconButton(
+                        tooltip: '粘贴剪贴板（长按查看加密历史）',
+                        icon: const Icon(Icons.content_paste_go_rounded),
+                        onPressed: _handleSmartPaste,
+                      ),
                     ),
                     const SizedBox(width: 4),
                     Expanded(

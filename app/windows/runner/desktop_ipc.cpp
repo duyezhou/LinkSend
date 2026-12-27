@@ -257,6 +257,12 @@ void DesktopIpcHost::Start() {
   if (listener_thread_.joinable()) {
     return;
   }
+  if (hwnd_ != nullptr && !clipboard_listener_registered_) {
+    if (::AddClipboardFormatListener(hwnd_)) {
+      clipboard_listener_registered_ = true;
+      last_clipboard_seq_ = ::GetClipboardSequenceNumber();
+    }
+  }
   stopping_.store(false);
   listener_thread_ = std::thread(&DesktopIpcHost::ListenerLoop, this);
 }
@@ -267,6 +273,10 @@ void DesktopIpcHost::Stop() {
   }
   if (hwnd_ != nullptr) {
     ::KillTimer(hwnd_, kIpcFlushTimerId);
+    if (clipboard_listener_registered_) {
+      ::RemoveClipboardFormatListener(hwnd_);
+      clipboard_listener_registered_ = false;
+    }
   }
   // Connect briefly to unblock ConnectNamedPipe in the listener thread.
   HANDLE wake = ::CreateFileW(pipe_name_.c_str(), GENERIC_WRITE, 0, nullptr,
@@ -292,6 +302,10 @@ bool DesktopIpcHost::HandleWindowMessage(UINT message, WPARAM wparam) {
       ::KillTimer(hwnd_, kIpcFlushTimerId);
     }
     FlushToDart();
+    return true;
+  }
+  if (message == WM_CLIPBOARDUPDATE) {
+    HandleClipboardUpdate();
     return true;
   }
   return false;
@@ -456,7 +470,180 @@ void DesktopIpcHost::HandleMethodCall(
     return;
   }
 
+  if (call.method_name() == "setClipboardText") {
+    std::string text;
+    bool is_sensitive = false;
+    if (const auto* map = std::get_if<flutter::EncodableMap>(call.arguments())) {
+      if (auto it = map->find(flutter::EncodableValue("text")); it != map->end()) {
+        if (const auto* s = std::get_if<std::string>(&it->second)) {
+          text = *s;
+        }
+      }
+      if (auto it = map->find(flutter::EncodableValue("isSensitive")); it != map->end()) {
+        if (const auto* b = std::get_if<bool>(&it->second)) {
+          is_sensitive = *b;
+        }
+      }
+    }
+    const bool ok = WriteClipboardText(Utf8ToWide(text), is_sensitive);
+    result->Success(flutter::EncodableValue(ok));
+    return;
+  }
+
   result->NotImplemented();
+}
+
+void DesktopIpcHost::HandleClipboardUpdate() {
+  if (!channel_) return;
+  const DWORD seq = ::GetClipboardSequenceNumber();
+  if (seq == 0 || seq == last_clipboard_seq_ || seq == last_written_seq_) {
+    return;
+  }
+
+  bool opened = false;
+  for (int attempt = 0; attempt < 3; ++attempt) {
+    if (::OpenClipboard(hwnd_)) {
+      opened = true;
+      break;
+    }
+    ::Sleep(15);
+  }
+  if (!opened) return;
+
+  bool is_sensitive = false;
+  static const UINT kFmtExclude =
+      ::RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing");
+  static const UINT kFmtHistory =
+      ::RegisterClipboardFormatW(L"CanIncludeInClipboardHistory");
+
+  if (kFmtExclude != 0 && ::IsClipboardFormatAvailable(kFmtExclude)) {
+    is_sensitive = true;
+  }
+  if (!is_sensitive && kFmtHistory != 0 && ::IsClipboardFormatAvailable(kFmtHistory)) {
+    HANDLE h_hist = ::GetClipboardData(kFmtHistory);
+    if (h_hist != nullptr) {
+      const auto* ptr = static_cast<const DWORD*>(::GlobalLock(h_hist));
+      if (ptr != nullptr) {
+        if (::GlobalSize(h_hist) >= sizeof(DWORD) && *ptr == 0) {
+          is_sensitive = true;
+        }
+        ::GlobalUnlock(h_hist);
+      }
+    }
+  }
+
+  std::string utf8_text;
+  if (::IsClipboardFormatAvailable(CF_UNICODETEXT)) {
+    HANDLE h_data = ::GetClipboardData(CF_UNICODETEXT);
+    if (h_data != nullptr) {
+      const auto* wptr = static_cast<const wchar_t*>(::GlobalLock(h_data));
+      if (wptr != nullptr) {
+        const size_t max_chars = ::GlobalSize(h_data) / sizeof(wchar_t);
+        size_t len = 0;
+        while (len < max_chars && wptr[len] != L'\0') {
+          ++len;
+        }
+        // Cap conversion size to avoid allocating huge buffers.
+        if (len > 0 && len <= 256 * 1024) {
+          utf8_text = WideToUtf8(std::wstring(wptr, len));
+        }
+        ::GlobalUnlock(h_data);
+      }
+    }
+  }
+  ::CloseClipboard();
+
+  last_clipboard_seq_ = seq;
+  if (utf8_text.empty() || utf8_text.size() > 256 * 1024) {
+    return;
+  }
+
+  flutter::EncodableMap args;
+  args[flutter::EncodableValue("text")] = flutter::EncodableValue(utf8_text);
+  args[flutter::EncodableValue("isSensitive")] = flutter::EncodableValue(is_sensitive);
+  args[flutter::EncodableValue("seq")] = flutter::EncodableValue(static_cast<int64_t>(seq));
+  channel_->InvokeMethod("onClipboardChanged",
+                         std::make_unique<flutter::EncodableValue>(args));
+}
+
+bool DesktopIpcHost::WriteClipboardText(const std::wstring& text, bool is_sensitive) {
+  bool opened = false;
+  for (int attempt = 0; attempt < 3; ++attempt) {
+    if (::OpenClipboard(hwnd_)) {
+      opened = true;
+      break;
+    }
+    ::Sleep(15);
+  }
+  if (!opened) return false;
+
+  if (!::EmptyClipboard()) {
+    ::CloseClipboard();
+    return false;
+  }
+
+  const size_t bytes = (text.size() + 1) * sizeof(wchar_t);
+  HGLOBAL h_text = ::GlobalAlloc(GMEM_MOVEABLE, bytes);
+  if (h_text == nullptr) {
+    ::CloseClipboard();
+    return false;
+  }
+  void* dst = ::GlobalLock(h_text);
+  if (dst == nullptr) {
+    ::GlobalFree(h_text);
+    ::CloseClipboard();
+    return false;
+  }
+  std::memcpy(dst, text.c_str(), bytes);
+  ::GlobalUnlock(h_text);
+  if (::SetClipboardData(CF_UNICODETEXT, h_text) == nullptr) {
+    ::GlobalFree(h_text);
+    ::CloseClipboard();
+    return false;
+  }
+
+  if (is_sensitive) {
+    static const UINT kFmtExclude =
+        ::RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing");
+    static const UINT kFmtHistory =
+        ::RegisterClipboardFormatW(L"CanIncludeInClipboardHistory");
+    if (kFmtExclude != 0) {
+      HGLOBAL h_ex = ::GlobalAlloc(GMEM_MOVEABLE, sizeof(DWORD));
+      if (h_ex != nullptr) {
+        auto* ex_ptr = static_cast<DWORD*>(::GlobalLock(h_ex));
+        if (ex_ptr != nullptr) {
+          *ex_ptr = 1;
+          ::GlobalUnlock(h_ex);
+          if (::SetClipboardData(kFmtExclude, h_ex) == nullptr) {
+            ::GlobalFree(h_ex);
+          }
+        } else {
+          ::GlobalFree(h_ex);
+        }
+      }
+    }
+    if (kFmtHistory != 0) {
+      HGLOBAL h_hi = ::GlobalAlloc(GMEM_MOVEABLE, sizeof(DWORD));
+      if (h_hi != nullptr) {
+        auto* hi_ptr = static_cast<DWORD*>(::GlobalLock(h_hi));
+        if (hi_ptr != nullptr) {
+          *hi_ptr = 0;
+          ::GlobalUnlock(h_hi);
+          if (::SetClipboardData(kFmtHistory, h_hi) == nullptr) {
+            ::GlobalFree(h_hi);
+          }
+        } else {
+          ::GlobalFree(h_hi);
+        }
+      }
+    }
+  }
+
+  ::CloseClipboard();
+  const DWORD new_seq = ::GetClipboardSequenceNumber();
+  last_written_seq_ = new_seq;
+  last_clipboard_seq_ = new_seq;
+  return true;
 }
 
 std::string DesktopIpcHost::WideToUtf8(const std::wstring& wstr) {
@@ -468,6 +655,17 @@ std::string DesktopIpcHost::WideToUtf8(const std::wstring& wstr) {
   std::string out(static_cast<size_t>(len), '\0');
   ::WideCharToMultiByte(CP_UTF8, 0, wstr.data(), static_cast<int>(wstr.size()),
                         out.data(), len, nullptr, nullptr);
+  return out;
+}
+
+std::wstring DesktopIpcHost::Utf8ToWide(const std::string& str) {
+  if (str.empty()) return {};
+  const int len = ::MultiByteToWideChar(
+      CP_UTF8, 0, str.data(), static_cast<int>(str.size()), nullptr, 0);
+  if (len <= 0) return {};
+  std::wstring out(static_cast<size_t>(len), L'\0');
+  ::MultiByteToWideChar(CP_UTF8, 0, str.data(), static_cast<int>(str.size()),
+                        out.data(), len);
   return out;
 }
 

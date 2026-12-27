@@ -8,6 +8,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_displaymode/flutter_displaymode.dart';
 import 'package:localsend_app/chat/chat_models.dart';
 import 'package:localsend_app/chat/chat_provider.dart';
+import 'package:localsend_app/clipboard/clipboard_sync_provider.dart';
 import 'package:localsend_app/config/refena.dart';
 import 'package:localsend_app/config/theme.dart';
 import 'package:localsend_app/desktop/context_menu_batch.dart';
@@ -271,6 +272,7 @@ Future<void> postInit(BuildContext context, Ref ref, bool appStart) async {
 
   await ref.notifier(chatProvider).initialize();
   await ref.notifier(remoteProvider).initialize();
+  await ref.notifier(clipboardSyncProvider).initialize();
 
   try {
     await ref.notifier(serverProvider).startServerFromSettings();

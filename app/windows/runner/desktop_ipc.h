@@ -66,8 +66,11 @@ class DesktopIpcHost {
   void HandleMethodCall(
       const flutter::MethodCall<flutter::EncodableValue>& call,
       std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
+  void HandleClipboardUpdate();
+  bool WriteClipboardText(const std::wstring& text, bool is_sensitive);
 
   static std::string WideToUtf8(const std::wstring& wstr);
+  static std::wstring Utf8ToWide(const std::string& str);
 
   HWND hwnd_ = nullptr;
   std::wstring pipe_name_;
@@ -77,6 +80,9 @@ class DesktopIpcHost {
   std::wstring pending_target_;
   std::vector<std::wstring> pending_paths_;
   bool dart_ready_ = false;
+  bool clipboard_listener_registered_ = false;
+  DWORD last_clipboard_seq_ = 0;
+  DWORD last_written_seq_ = 0;
 
   std::atomic<bool> stopping_{false};
   std::thread listener_thread_;

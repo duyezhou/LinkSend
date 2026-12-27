@@ -104,6 +104,9 @@ const _autoUpdateEnabledKey = 'ls_auto_update_enabled';
 const _skippedUpdateVersionKey = 'ls_skipped_update_version';
 const _messageAlertSoundKey = 'ls_message_alert_sound';
 const _messageAlertVibrationKey = 'ls_message_alert_vibration';
+const _clipboardSyncEnabledKey = 'ls_clipboard_sync_enabled';
+const _clipboardHistoryEnabledKey = 'ls_clipboard_history_enabled';
+const _clipboardSyncPasswordsKey = 'ls_clipboard_sync_passwords';
 
 final persistenceProvider = Provider<PersistenceService>((ref) {
   throw Exception('persistenceProvider not initialized');
@@ -708,6 +711,30 @@ class PersistenceService {
 
   Future<void> setMessageAlertVibrationEnabled(bool enabled) async {
     await _prefs.setBool(_messageAlertVibrationKey, enabled);
+  }
+
+  bool getClipboardSyncEnabled() {
+    return _prefs.getBool(_clipboardSyncEnabledKey) ?? true;
+  }
+
+  Future<void> setClipboardSyncEnabled(bool enabled) async {
+    await _prefs.setBool(_clipboardSyncEnabledKey, enabled);
+  }
+
+  bool getClipboardHistoryEnabled() {
+    return _prefs.getBool(_clipboardHistoryEnabledKey) ?? false;
+  }
+
+  Future<void> setClipboardHistoryEnabled(bool enabled) async {
+    await _prefs.setBool(_clipboardHistoryEnabledKey, enabled);
+  }
+
+  bool getClipboardSyncPasswords() {
+    return _prefs.getBool(_clipboardSyncPasswordsKey) ?? false;
+  }
+
+  Future<void> setClipboardSyncPasswords(bool enabled) async {
+    await _prefs.setBool(_clipboardSyncPasswordsKey, enabled);
   }
 
   Future<void> clear() async {

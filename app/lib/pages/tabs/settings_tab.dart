@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:localsend_app/chat/chat_provider.dart';
+import 'package:localsend_app/clipboard/clipboard_history_sheet.dart';
+import 'package:localsend_app/clipboard/clipboard_sync_provider.dart';
 import 'package:localsend_app/config/theme.dart';
 import 'package:localsend_app/desktop/drop_shelf_controller.dart';
 import 'package:localsend_app/gen/strings.g.dart';
@@ -190,6 +192,7 @@ class SettingsTab extends StatelessWidget {
               ],
             ),
             const _MessageAlertSettingsSection(),
+            const _ClipboardSyncSettingsSection(),
             const RemoteSettingsSection(),
             if (checkPlatform([TargetPlatform.windows])) const _DropShelfSettingsSection(),
             if (checkPlatform([TargetPlatform.android])) const _AndroidStorageAndQuickSendSection(),
@@ -1079,6 +1082,61 @@ class _MessageAlertSettingsSection extends StatelessWidget {
               },
             ),
         ],
+      ],
+    );
+  }
+}
+
+class _ClipboardSyncSettingsSection extends StatelessWidget {
+  const _ClipboardSyncSettingsSection();
+
+  @override
+  Widget build(BuildContext context) {
+    final clipState = context.ref.watch(clipboardSyncProvider);
+    final clipNotifier = context.ref.notifier(clipboardSyncProvider);
+
+    return _SettingsSection(
+      title: '剪贴板同步与历史',
+      children: [
+        _BooleanEntry(
+          label: '跨端实时剪贴板同步',
+          description: '在已配对设备间一端复制、另一端直接粘贴（端到端加密传输）',
+          value: clipState.syncEnabled,
+          onChanged: (value) async {
+            await clipNotifier.setSyncEnabled(value);
+          },
+        ),
+        _BooleanEntry(
+          label: '同步复制的密码',
+          description: '密码管理器复制的密码默认不传输，开启后才会在已配对设备间同步',
+          value: clipState.syncPasswords,
+          onChanged: (value) async {
+            await clipNotifier.setSyncPasswords(value);
+          },
+        ),
+        _BooleanEntry(
+          label: '开启加密剪贴板历史',
+          description: '本地加密保存最近 50 条记录，一次性验证码与密码绝不进入历史',
+          value: clipState.historyEnabled,
+          onChanged: (value) async {
+            await clipNotifier.setHistoryEnabled(value);
+          },
+        ),
+        _ButtonEntry(
+          label: '加密剪贴板历史 (${clipState.history.length})',
+          buttonLabel: '查看加密历史',
+          onTap: () {
+            unawaited(showClipboardHistorySheet(context: context));
+          },
+        ),
+        if (clipState.history.isNotEmpty)
+          _ButtonEntry(
+            label: '清除所有本地加密剪贴板记录',
+            buttonLabel: '清空历史',
+            onTap: () async {
+              await clipNotifier.clearHistory();
+            },
+          ),
       ],
     );
   }

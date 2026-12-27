@@ -42,6 +42,12 @@ typedef PairCompleteCallback = Future<void> Function({
 
 typedef LookupPairTokenCallback = String? Function(String peerFingerprint);
 typedef UnpairReceivedCallback = Future<void> Function(String peerFingerprint);
+typedef RemoteClipboardCallback = Future<void> Function({
+  required String senderFingerprint,
+  required String senderAlias,
+  required String text,
+  required bool isSensitive,
+});
 
 /// Embedded TLS 1.3 server on port 21118 implementing:
 /// 1. Unified bidirectional pairing (`/pair-request`, `/pair-complete`, `/unpair`)
@@ -62,6 +68,11 @@ class RemoteHostServer {
   PairDecisionCallback? _onPairRequest;
   PairCompleteCallback? _onPairComplete;
   UnpairReceivedCallback? _onUnpairReceived;
+  RemoteClipboardCallback? _onRemoteClipboard;
+
+  void setRemoteClipboardCallback(RemoteClipboardCallback? callback) {
+    _onRemoteClipboard = callback;
+  }
 
   final Map<String, ({DateTime expiresAt, bool canControl})> _webTokens = {};
   final Map<String, ({int failures, DateTime blockedUntil})> _authFailuresByIp = {};
@@ -178,6 +189,10 @@ class RemoteHostServer {
       }
       if (req.method == 'POST' && path == '/api/unidesk/v1/unpair') {
         await _handleUnpair(req);
+        return;
+      }
+      if (req.method == 'POST' && path == '/api/unidesk/v1/clipboard-sync') {
+        await _handleClipboardSync(req);
         return;
       }
       if (req.method == 'GET' && (path == '/' || path == '/web')) {
@@ -351,6 +366,34 @@ class RemoteHostServer {
     final cb = _onUnpairReceived;
     if (cb != null) {
       await cb(auth.peerFingerprint!);
+    }
+    await _jsonResponse(req.response, {'ok': true});
+  }
+
+  Future<void> _handleClipboardSync(HttpRequest req) async {
+    final auth = _verifyRequestAuth(req);
+    if (!auth.authorized || auth.peerFingerprint == null) {
+      req.response.statusCode = HttpStatus.unauthorized;
+      await _jsonResponse(req.response, {'error': '未授权请求'});
+      return;
+    }
+    final body = await _readJsonBody(req);
+    final text = body['text'] as String? ?? '';
+    if (text.isEmpty || utf8.encode(text).length > 256 * 1024) {
+      req.response.statusCode = HttpStatus.badRequest;
+      await _jsonResponse(req.response, {'error': '无效的剪贴板内容'});
+      return;
+    }
+    final isSensitive = body['isSensitive'] == true;
+    final senderAlias = (body['senderAlias'] as String? ?? '').trim();
+    final cb = _onRemoteClipboard;
+    if (cb != null) {
+      await cb(
+        senderFingerprint: auth.peerFingerprint!,
+        senderAlias: senderAlias.isNotEmpty ? senderAlias : '已配对设备',
+        text: text,
+        isSensitive: isSensitive,
+      );
     }
     await _jsonResponse(req.response, {'ok': true});
   }

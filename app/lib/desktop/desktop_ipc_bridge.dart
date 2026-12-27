@@ -17,6 +17,7 @@ import 'package:refena_flutter/refena_flutter.dart';
 final _logger = Logger('DesktopIpcBridge');
 
 typedef QuickSharePathsCallback = Future<void> Function(List<String> paths);
+typedef DesktopClipboardChangedCallback = void Function(String text, bool isSensitive);
 
 class DesktopIpcBridge {
   DesktopIpcBridge._();
@@ -27,6 +28,7 @@ class DesktopIpcBridge {
   bool _initialized = false;
   Ref? _ref;
   QuickSharePathsCallback? onQuickShareRequested;
+  DesktopClipboardChangedCallback? _clipboardChangedCallback;
 
   Future<bool> initialize(Ref ref) async {
     if (!Platform.isWindows) return false;
@@ -59,11 +61,39 @@ class DesktopIpcBridge {
     }
   }
 
+  void setClipboardChangedCallback(DesktopClipboardChangedCallback? callback) {
+    _clipboardChangedCallback = callback;
+  }
+
+  Future<bool> setClipboardText({
+    required String text,
+    bool isSensitive = false,
+  }) async {
+    if (!Platform.isWindows) return false;
+    try {
+      return await _channel.invokeMethod<bool>('setClipboardText', {
+            'text': text,
+            'isSensitive': isSensitive,
+          }) ??
+          false;
+    } catch (e) {
+      _logger.fine('setClipboardText failed: $e');
+      return false;
+    }
+  }
+
   Future<dynamic> _handleNativeCall(MethodCall call) async {
     if (call.method == 'onSendFiles') {
       final request = _parseChannelPayload(call.arguments);
       if (request != null && !request.isEmpty) {
         await dispatchSendRequest(request);
+      }
+    } else if (call.method == 'onClipboardChanged' && call.arguments is Map) {
+      final map = call.arguments as Map;
+      final text = map['text'] as String? ?? '';
+      final isSensitive = map['isSensitive'] == true;
+      if (text.isNotEmpty) {
+        _clipboardChangedCallback?.call(text, isSensitive);
       }
     }
     return null;

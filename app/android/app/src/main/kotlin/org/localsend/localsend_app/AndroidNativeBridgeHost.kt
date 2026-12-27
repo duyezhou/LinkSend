@@ -180,6 +180,30 @@ object AndroidNativeBridgeHost {
         }
     }
 
+    fun notifyRecentDownloadsChanged() {
+        val activeChannel = channel ?: return
+        mainHandler.post {
+            try {
+                activeChannel.invokeMethod("onRecentDownloadsChanged", null)
+            } catch (_: Throwable) {}
+        }
+    }
+
+    fun notifyClipboardChanged(text: String, isSensitive: Boolean) {
+        val activeChannel = channel ?: return
+        mainHandler.post {
+            try {
+                activeChannel.invokeMethod(
+                    "onClipboardChanged",
+                    mapOf(
+                        "text" to text,
+                        "isSensitive" to isSensitive,
+                    )
+                )
+            } catch (_: Throwable) {}
+        }
+    }
+
     fun bringMainActivityToFront(context: Context) {
         launchMainActivityIfCold(context)
     }

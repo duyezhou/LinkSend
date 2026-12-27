@@ -3,6 +3,9 @@ package org.localsend.localsend_app
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
 import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
@@ -14,9 +17,11 @@ import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Environment
+import android.os.PersistableBundle
 import android.provider.DocumentsContract
 import android.provider.Settings
 import android.webkit.MimeTypeMap
+import java.security.MessageDigest
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
@@ -60,6 +65,13 @@ class MainActivity : FlutterActivity() {
     private var multicastLock: WifiManager.MulticastLock? = null
     private var androidNativeChannel: MethodChannel? = null
     private var autoPhotoSyncObserver: AutoPhotoSyncObserver? = null
+    private var recentDownloadsObserver: RecentDownloadsObserver? = null
+    private var clipboardManager: ClipboardManager? = null
+    private var primaryClipListener: ClipboardManager.OnPrimaryClipChangedListener? = null
+    @Volatile
+    private var lastClipboardHash: String? = null
+    @Volatile
+    private var suppressNextClipHash: String? = null
 
     private fun ensureMulticastLock() {
         try {
@@ -80,7 +92,21 @@ class MainActivity : FlutterActivity() {
         ensureMulticastLock()
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            inspectPrimaryClipboard()
+        }
+    }
+
     override fun onDestroy() {
+        primaryClipListener?.let { listener ->
+            runCatching { clipboardManager?.removePrimaryClipChangedListener(listener) }
+        }
+        primaryClipListener = null
+        clipboardManager = null
+        recentDownloadsObserver?.release()
+        recentDownloadsObserver = null
         autoPhotoSyncObserver?.release()
         autoPhotoSyncObserver = null
         androidNativeChannel?.let { AndroidNativeBridgeHost.detachChannel(it) }
@@ -215,6 +241,7 @@ class MainActivity : FlutterActivity() {
         nativeChannel.setMethodCallHandler { call, result ->
             handleAndroidNativeMethodCall(call, result)
         }
+        ensureClipboardListener()
     }
 
     private fun handleAndroidNativeMethodCall(call: MethodCall, result: MethodChannel.Result) {
@@ -273,8 +300,151 @@ class MainActivity : FlutterActivity() {
                 AndroidNativeBridgeHost.triggerMessageAlert(this, playSound, vibrate)
                 result.success(null)
             }
+            "hasAllFilesPermission" -> {
+                val granted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    Environment.isExternalStorageManager()
+                } else {
+                    true
+                }
+                result.success(granted)
+            }
+            "openAllFilesPermissionSettings" -> {
+                val opened = openAllFilesPermissionSettings()
+                result.success(opened)
+            }
+            "listRecentDownloadedFiles" -> {
+                val maxAgeDays = call.argument<Int>("maxAgeDays") ?: 7
+                val limit = call.argument<Int>("limit") ?: 50
+                val observer = ensureRecentDownloadsObserver()
+                thread(isDaemon = true, name = "LinkSendRecentScan") {
+                    val files = runCatching { observer.scanRecentFiles(maxAgeDays, limit) }.getOrDefault(emptyList())
+                    runOnUiThread { result.success(files) }
+                }
+            }
+            "startRecentDownloadsWatch" -> {
+                ensureRecentDownloadsObserver().startWatching()
+                result.success(null)
+            }
+            "stopRecentDownloadsWatch" -> {
+                recentDownloadsObserver?.stopWatching()
+                result.success(null)
+            }
+            "setClipboardText" -> {
+                val text = call.argument<String>("text") ?: ""
+                val isSensitive = call.argument<Boolean>("isSensitive") ?: false
+                val ok = setPrimaryClipboardText(text, isSensitive)
+                result.success(ok)
+            }
             else -> result.notImplemented()
         }
+    }
+
+    private fun ensureRecentDownloadsObserver(): RecentDownloadsObserver {
+        val existing = recentDownloadsObserver
+        if (existing != null) return existing
+        val created = RecentDownloadsObserver {
+            AndroidNativeBridgeHost.notifyRecentDownloadsChanged()
+        }
+        recentDownloadsObserver = created
+        return created
+    }
+
+    private fun openAllFilesPermissionSettings(): Boolean {
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val perApp = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
+                    data = Uri.parse("package:$packageName")
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                if (perApp.resolveActivity(packageManager) != null) {
+                    startActivity(perApp)
+                    return@runCatching true
+                }
+                val fallback = Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                startActivity(fallback)
+                true
+            } else {
+                false
+            }
+        }.getOrDefault(false)
+    }
+
+    private fun ensureClipboardListener() {
+        if (primaryClipListener != null) return
+        val mgr = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+        clipboardManager = mgr
+        val listener = ClipboardManager.OnPrimaryClipChangedListener {
+            inspectPrimaryClipboard()
+        }
+        primaryClipListener = listener
+        runCatching { mgr.addPrimaryClipChangedListener(listener) }
+    }
+
+    private fun sha256Hex(text: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))
+        val chars = CharArray(digest.size * 2)
+        val hex = "0123456789abcdef"
+        for (i in digest.indices) {
+            val v = digest[i].toInt() and 0xff
+            chars[i * 2] = hex[v ushr 4]
+            chars[i * 2 + 1] = hex[v and 0x0f]
+        }
+        return String(chars)
+    }
+
+    private fun inspectPrimaryClipboard() {
+        runCatching {
+            val mgr = clipboardManager ?: (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager) ?: return
+            val clip = mgr.primaryClip ?: return
+            if (clip.itemCount <= 0) return
+            val item = clip.getItemAt(0) ?: return
+            val rawText = item.coerceToText(this)?.toString() ?: return
+            if (rawText.isEmpty()) return
+            val utf8Bytes = rawText.toByteArray(Charsets.UTF_8)
+            if (utf8Bytes.size > 256 * 1024) return
+            val hash = sha256Hex(rawText)
+            if (hash == suppressNextClipHash) {
+                suppressNextClipHash = null
+                lastClipboardHash = hash
+                return
+            }
+            if (hash == lastClipboardHash) return
+            lastClipboardHash = hash
+
+            val isSensitive = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                clip.description?.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE, false) == true
+            } else {
+                clip.description?.extras?.getBoolean("android.content.extra.IS_SENSITIVE", false) == true
+            }
+            AndroidNativeBridgeHost.notifyClipboardChanged(rawText, isSensitive)
+        }
+    }
+
+    private fun setPrimaryClipboardText(text: String, isSensitive: Boolean): Boolean {
+        return runCatching {
+            val mgr = clipboardManager ?: (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager) ?: return false
+            val clip = ClipData.newPlainText("LinkSend", text)
+            if (isSensitive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                val extras = PersistableBundle().apply {
+                    putBoolean(
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            ClipDescription.EXTRA_IS_SENSITIVE
+                        } else {
+                            "android.content.extra.IS_SENSITIVE"
+                        },
+                        true
+                    )
+                }
+                clip.description.extras = extras
+            }
+            val hash = sha256Hex(text)
+            suppressNextClipHash = hash
+            lastClipboardHash = hash
+            mgr.setPrimaryClip(clip)
+            true
+        }.getOrDefault(false)
     }
 
     private fun requiredPhotoSyncPermission(): String {

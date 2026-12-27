@@ -84,6 +84,10 @@ final remoteProvider = NotifierProvider<RemoteService, RemoteState>((ref) {
 class RemoteService extends Notifier<RemoteState> {
   final RemoteHostServer _hostServer = RemoteHostServer();
 
+  void setRemoteClipboardCallback(RemoteClipboardCallback? callback) {
+    _hostServer.setRemoteClipboardCallback(callback);
+  }
+
   @override
   RemoteState init() => const RemoteState();
 

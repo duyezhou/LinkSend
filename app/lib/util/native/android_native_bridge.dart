@@ -18,6 +18,7 @@ import 'package:refena_flutter/refena_flutter.dart';
 final _logger = Logger('AndroidNativeBridge');
 
 typedef AutoPhotoCapturedCallback = void Function(String path);
+typedef ClipboardChangedCallback = void Function(String text, bool isSensitive);
 
 class AndroidNativeBridge {
   AndroidNativeBridge._();
@@ -33,6 +34,8 @@ class AndroidNativeBridge {
   int _lastProgressPercent = -1;
   AutoPhotoCapturedCallback? _autoPhotoCallback;
   void Function()? _autoPhotoStoppedCallback;
+  void Function()? _recentDownloadsChangedCallback;
+  ClipboardChangedCallback? _clipboardChangedCallback;
 
   @visibleForTesting
   bool? debugOverrideIsAndroid;
@@ -214,6 +217,87 @@ class AndroidNativeBridge {
     }
   }
 
+  void setRecentDownloadsChangedCallback(void Function()? callback) {
+    _recentDownloadsChangedCallback = callback;
+  }
+
+  Future<bool> hasAllFilesPermission() async {
+    if (!Platform.isAndroid) return false;
+    try {
+      return await _channel.invokeMethod<bool>('hasAllFilesPermission') ?? false;
+    } catch (e) {
+      _logger.fine('hasAllFilesPermission failed: $e');
+      return false;
+    }
+  }
+
+  Future<bool> openAllFilesPermissionSettings() async {
+    if (!Platform.isAndroid) return false;
+    try {
+      return await _channel.invokeMethod<bool>('openAllFilesPermissionSettings') ?? false;
+    } catch (e) {
+      _logger.fine('openAllFilesPermissionSettings failed: $e');
+      return false;
+    }
+  }
+
+  Future<List<Map<dynamic, dynamic>>> listRecentDownloadedFiles({
+    int maxAgeDays = 7,
+    int limit = 50,
+  }) async {
+    if (!Platform.isAndroid) return const [];
+    try {
+      final raw = await _channel.invokeMethod<List<dynamic>>('listRecentDownloadedFiles', {
+        'maxAgeDays': maxAgeDays,
+        'limit': limit,
+      });
+      if (raw == null) return const [];
+      return raw.whereType<Map<dynamic, dynamic>>().toList();
+    } catch (e) {
+      _logger.fine('listRecentDownloadedFiles failed: $e');
+      return const [];
+    }
+  }
+
+  Future<void> startRecentDownloadsWatch() async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod<void>('startRecentDownloadsWatch');
+    } catch (e) {
+      _logger.fine('startRecentDownloadsWatch failed: $e');
+    }
+  }
+
+  Future<void> stopRecentDownloadsWatch() async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod<void>('stopRecentDownloadsWatch');
+    } catch (e) {
+      _logger.fine('stopRecentDownloadsWatch failed: $e');
+    }
+  }
+
+  void setClipboardChangedCallback(ClipboardChangedCallback? callback) {
+    _clipboardChangedCallback = callback;
+  }
+
+  Future<bool> setClipboardText({
+    required String text,
+    bool isSensitive = false,
+  }) async {
+    if (!_isAndroid) return false;
+    try {
+      return await _channel.invokeMethod<bool>('setClipboardText', {
+            'text': text,
+            'isSensitive': isSensitive,
+          }) ??
+          false;
+    } catch (e) {
+      _logger.fine('setClipboardText failed: $e');
+      return false;
+    }
+  }
+
   Future<dynamic> _handleNativeCall(MethodCall call) async {
     switch (call.method) {
       case 'onDirectShare':
@@ -234,6 +318,17 @@ class AndroidNativeBridge {
         }
       case 'onAutoPhotoStopped':
         _autoPhotoStoppedCallback?.call();
+      case 'onRecentDownloadsChanged':
+        _recentDownloadsChangedCallback?.call();
+      case 'onClipboardChanged':
+        if (call.arguments is Map) {
+          final map = call.arguments as Map;
+          final text = map['text'] as String? ?? '';
+          final isSensitive = map['isSensitive'] == true;
+          if (text.isNotEmpty) {
+            _clipboardChangedCallback?.call(text, isSensitive);
+          }
+        }
     }
     return null;
   }
