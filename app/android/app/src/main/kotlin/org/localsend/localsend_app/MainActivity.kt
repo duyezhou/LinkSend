@@ -69,8 +69,6 @@ class MainActivity : FlutterActivity() {
     private var clipboardManager: ClipboardManager? = null
     private var primaryClipListener: ClipboardManager.OnPrimaryClipChangedListener? = null
     @Volatile
-    private var lastClipboardHash: String? = null
-    @Volatile
     private var suppressNextClipHash: String? = null
 
     private fun ensureMulticastLock() {
@@ -287,6 +285,10 @@ class MainActivity : FlutterActivity() {
             "consumePendingClipboardPayloads" -> {
                 result.success(AndroidNativeBridgeHost.consumePendingClipboardPayloads())
             }
+            "consumePendingClipboardSync" -> {
+                val pending = AndroidNativeBridgeHost.consumePendingClipboardSync() ?: readCurrentClipboardSnapshot()
+                result.success(pending)
+            }
             "startPhotoSync" -> {
                 handleStartPhotoSync(result)
             }
@@ -394,32 +396,41 @@ class MainActivity : FlutterActivity() {
         return String(chars)
     }
 
-    private fun inspectPrimaryClipboard() {
-        runCatching {
-            val mgr = clipboardManager ?: (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager) ?: return
-            val clip = mgr.primaryClip ?: return
-            if (clip.itemCount <= 0) return
-            val item = clip.getItemAt(0) ?: return
-            val rawText = item.coerceToText(this)?.toString() ?: return
-            if (rawText.isEmpty()) return
+    private fun readCurrentClipboardSnapshot(): Map<String, Any?>? {
+        return runCatching {
+            val mgr = clipboardManager ?: (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager) ?: return null
+            val clip = mgr.primaryClip ?: return null
+            if (clip.itemCount <= 0) return null
+            val item = clip.getItemAt(0) ?: return null
+            val rawText = item.coerceToText(this)?.toString() ?: return null
+            if (rawText.isEmpty()) return null
             val utf8Bytes = rawText.toByteArray(Charsets.UTF_8)
-            if (utf8Bytes.size > 256 * 1024) return
+            if (utf8Bytes.size > 256 * 1024) return null
             val hash = sha256Hex(rawText)
             if (hash == suppressNextClipHash) {
                 suppressNextClipHash = null
-                lastClipboardHash = hash
-                return
+                return null
             }
-            if (hash == lastClipboardHash) return
-            lastClipboardHash = hash
 
             val isSensitive = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 clip.description?.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE, false) == true
             } else {
                 clip.description?.extras?.getBoolean("android.content.extra.IS_SENSITIVE", false) == true
             }
-            AndroidNativeBridgeHost.notifyClipboardChanged(rawText, isSensitive)
-        }
+            mapOf<String, Any?>(
+                "text" to rawText,
+                "isSensitive" to isSensitive,
+                "force" to false,
+                "fromQuickTile" to false,
+            )
+        }.getOrNull()
+    }
+
+    private fun inspectPrimaryClipboard() {
+        val snap = readCurrentClipboardSnapshot() ?: return
+        val text = snap["text"] as? String ?: return
+        val isSensitive = snap["isSensitive"] as? Boolean ?: false
+        AndroidNativeBridgeHost.notifyClipboardChanged(text, isSensitive)
     }
 
     private fun setPrimaryClipboardText(text: String, isSensitive: Boolean): Boolean {
@@ -439,9 +450,7 @@ class MainActivity : FlutterActivity() {
                 }
                 clip.description.extras = extras
             }
-            val hash = sha256Hex(text)
-            suppressNextClipHash = hash
-            lastClipboardHash = hash
+            suppressNextClipHash = sha256Hex(text)
             mgr.setPrimaryClip(clip)
             true
         }.getOrDefault(false)

@@ -16,6 +16,7 @@ import 'package:localsend_app/remote/remote_client.dart';
 import 'package:localsend_app/remote/remote_models.dart';
 import 'package:localsend_app/remote/remote_provider.dart';
 import 'package:localsend_app/util/native/android_native_bridge.dart';
+import 'package:localsend_isolates/model/device.dart';
 import 'package:logging/logging.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 import 'package:uuid/uuid.dart';
@@ -57,7 +58,9 @@ final clipboardSyncProvider = NotifierProvider<ClipboardSyncService, ClipboardSy
   );
 });
 
-typedef ClipboardBroadcastFn = Future<void> Function({
+typedef ClipboardSyncResult = ({int deliveredCount, String? blockedReason});
+
+typedef ClipboardBroadcastFn = Future<int> Function({
   required String text,
   required bool isSensitive,
 });
@@ -69,6 +72,7 @@ typedef ClipboardApplyLocalFn = Future<bool> Function({
 
 class ClipboardSyncService extends Notifier<ClipboardSyncState> {
   static const Duration _echoWindow = Duration(seconds: 5);
+  static const Duration _pendingTtl = Duration(minutes: 2);
   static const String _syncPath = '/api/unidesk/v1/clipboard-sync';
 
   final ClipboardHistoryStore _historyStore;
@@ -77,10 +81,11 @@ class ClipboardSyncService extends Notifier<ClipboardSyncState> {
   final DateTime Function() _now;
 
   bool _initialized = false;
+  bool _flushingPending = false;
   String? _lastRemoteAppliedHash;
   DateTime? _lastRemoteAppliedAt;
-  String? _lastLocalSentHash;
-  DateTime? _lastLocalSentAt;
+  String? _lastDeliveredHash;
+  ({String text, bool isSensitive, String hash, DateTime capturedAt})? _pendingLocalClipboard;
 
   ClipboardSyncService({
     required ClipboardHistoryStore historyStore,
@@ -119,7 +124,11 @@ class ClipboardSyncService extends Notifier<ClipboardSyncState> {
       );
     } else if (Platform.isAndroid) {
       AndroidNativeBridge.instance.setClipboardChangedCallback(
-        (text, isSensitive) => unawaited(handleLocalClipboardChange(text: text, isSensitive: isSensitive)),
+        (text, isSensitive, {force = false}) => handleLocalClipboardChange(
+          text: text,
+          isSensitive: isSensitive,
+          force: force,
+        ),
       );
     }
   }
@@ -158,21 +167,29 @@ class ClipboardSyncService extends Notifier<ClipboardSyncState> {
     return _now().difference(prevAt) <= _echoWindow;
   }
 
-  Future<void> handleLocalClipboardChange({
+  Future<ClipboardSyncResult> handleLocalClipboardChange({
     required String text,
     required bool isSensitive,
+    bool force = false,
   }) async {
-    if (text.trim().isEmpty) return;
+    if (text.trim().isEmpty) {
+      return (deliveredCount: 0, blockedReason: 'empty');
+    }
     final hash = _hashText(text);
-    if (_isWithinEchoWindow(hash, _lastRemoteAppliedHash, _lastRemoteAppliedAt)) {
-      return;
+    if (!force && (_isWithinEchoWindow(hash, _lastRemoteAppliedHash, _lastRemoteAppliedAt) || hash == _lastRemoteAppliedHash)) {
+      return (deliveredCount: 0, blockedReason: 'echo');
+    }
+    if (!force && hash == _lastDeliveredHash) {
+      return (deliveredCount: 0, blockedReason: 'already_synced');
     }
 
-    if (shouldSaveToClipboardHistory(
-      text: text,
-      isSensitive: isSensitive,
-      historyEnabled: state.historyEnabled,
-    )) {
+    final alreadyTopHistory = state.history.isNotEmpty && state.history.first.text == text;
+    if (!alreadyTopHistory &&
+        shouldSaveToClipboardHistory(
+          text: text,
+          isSensitive: isSensitive,
+          historyEnabled: state.historyEnabled,
+        )) {
       final entry = ClipboardHistoryEntry(
         id: _uuid.v4(),
         text: text,
@@ -184,23 +201,72 @@ class ClipboardSyncService extends Notifier<ClipboardSyncState> {
       state = state.copyWith(history: updated);
     }
 
-    if (!state.syncEnabled) return;
+    if (!state.syncEnabled) {
+      return (deliveredCount: 0, blockedReason: 'disabled');
+    }
     if (!shouldSyncClipboardContent(
       text: text,
       isSensitive: isSensitive,
       syncPasswords: state.syncPasswords,
     )) {
-      return;
+      return (deliveredCount: 0, blockedReason: 'sensitive_blocked');
     }
-    if (_isWithinEchoWindow(hash, _lastLocalSentHash, _lastLocalSentAt)) {
-      return;
-    }
-
-    _lastLocalSentHash = hash;
-    _lastLocalSentAt = _now();
 
     final broadcaster = _broadcastOverride ?? _broadcastToOnlinePairedPeers;
-    await broadcaster(text: text, isSensitive: isSensitive);
+    final delivered = await broadcaster(text: text, isSensitive: isSensitive);
+    if (delivered > 0) {
+      _lastDeliveredHash = hash;
+      if (_pendingLocalClipboard?.hash == hash) {
+        _pendingLocalClipboard = null;
+      }
+    } else {
+      _pendingLocalClipboard = (
+        text: text,
+        isSensitive: isSensitive,
+        hash: hash,
+        capturedAt: _now(),
+      );
+    }
+    return (deliveredCount: delivered, blockedReason: null);
+  }
+
+  Future<void> onPeerDeviceOnline(Device device) async {
+    final pending = _pendingLocalClipboard;
+    if (pending == null || _flushingPending || !state.syncEnabled) return;
+    if (_now().difference(pending.capturedAt) > _pendingTtl) {
+      _pendingLocalClipboard = null;
+      return;
+    }
+    if (!shouldSyncClipboardContent(
+      text: pending.text,
+      isSensitive: pending.isSensitive,
+      syncPasswords: state.syncPasswords,
+    )) {
+      _pendingLocalClipboard = null;
+      return;
+    }
+    if (_broadcastOverride == null) {
+      final normFp = device.fingerprint.toUpperCase();
+      final myFp = ref.read(securityProvider).certificateHash.toUpperCase();
+      if (normFp == myFp) return;
+      final peers = ref.read(chatProvider).peers;
+      final peer = peers[normFp] ?? peers[device.fingerprint];
+      if (peer == null || !peer.trusted || (peer.pairToken ?? '').isEmpty) return;
+    }
+
+    _flushingPending = true;
+    try {
+      final broadcaster = _broadcastOverride ?? _broadcastToOnlinePairedPeers;
+      final delivered = await broadcaster(text: pending.text, isSensitive: pending.isSensitive);
+      if (delivered > 0) {
+        _lastDeliveredHash = pending.hash;
+        if (_pendingLocalClipboard?.hash == pending.hash) {
+          _pendingLocalClipboard = null;
+        }
+      }
+    } finally {
+      _flushingPending = false;
+    }
   }
 
   Future<void> handleRemoteClipboard({
@@ -255,7 +321,7 @@ class ClipboardSyncService extends Notifier<ClipboardSyncState> {
     return false;
   }
 
-  Future<void> _broadcastToOnlinePairedPeers({
+  Future<int> _broadcastToOnlinePairedPeers({
     required String text,
     required bool isSensitive,
   }) async {
@@ -265,15 +331,17 @@ class ClipboardSyncService extends Notifier<ClipboardSyncState> {
     final myAlias = ref.read(settingsProvider).alias;
 
     final targets = <({String host, int port, String fp, String pairToken})>[];
+    final seenFps = <String>{};
     for (final device in onlineDevices.values) {
       final ip = device.ip;
       if (ip == null || ip.isEmpty) continue;
       final normFp = device.fingerprint.toUpperCase();
-      if (normFp == myFp) continue;
+      if (normFp == myFp || seenFps.contains(normFp)) continue;
       final peer = peers[normFp] ?? peers[device.fingerprint];
       if (peer == null || !peer.trusted) continue;
       final token = peer.pairToken;
       if (token == null || token.isEmpty) continue;
+      seenFps.add(normFp);
       targets.add((
         host: ip,
         port: peer.remotePort > 0 ? peer.remotePort : kDefaultRemotePort,
@@ -282,9 +350,26 @@ class ClipboardSyncService extends Notifier<ClipboardSyncState> {
       ));
     }
 
-    if (targets.isEmpty) return;
+    // Fallback to each trusted peer's last known IP when LAN discovery has not finished yet.
+    for (final peer in peers.values) {
+      if (!peer.trusted) continue;
+      final normFp = peer.fingerprint.toUpperCase();
+      if (normFp == myFp || seenFps.contains(normFp)) continue;
+      final token = peer.pairToken;
+      final lastIp = peer.lastIp?.trim();
+      if (token == null || token.isEmpty || lastIp == null || lastIp.isEmpty) continue;
+      seenFps.add(normFp);
+      targets.add((
+        host: lastIp,
+        port: peer.remotePort > 0 ? peer.remotePort : kDefaultRemotePort,
+        fp: normFp,
+        pairToken: token,
+      ));
+    }
 
-    await Future.wait(
+    if (targets.isEmpty) return 0;
+
+    final results = await Future.wait(
       targets.map(
         (t) => _postClipboardToPeer(
           host: t.host,
@@ -298,9 +383,10 @@ class ClipboardSyncService extends Notifier<ClipboardSyncState> {
         ),
       ),
     );
+    return results.where((ok) => ok).length;
   }
 
-  Future<void> _postClipboardToPeer({
+  Future<bool> _postClipboardToPeer({
     required String host,
     required int port,
     required String peerFingerprint,
@@ -339,8 +425,10 @@ class ClipboardSyncService extends Notifier<ClipboardSyncState> {
       );
       final res = await req.close().timeout(const Duration(seconds: 3));
       await res.drain<void>();
+      return res.statusCode >= 200 && res.statusCode < 300;
     } catch (e) {
       _logger.fine('Clipboard sync POST to $host:$port failed: $e');
+      return false;
     } finally {
       client.close(force: true);
     }

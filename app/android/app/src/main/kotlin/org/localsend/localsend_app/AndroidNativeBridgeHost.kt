@@ -34,6 +34,8 @@ object AndroidNativeBridgeHost {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val pendingDirectShares = ConcurrentLinkedQueue<Map<String, Any?>>()
     private val pendingClipboardPayloads = ConcurrentLinkedQueue<Map<String, Any?>>()
+    @Volatile
+    private var pendingClipboardSync: Map<String, Any?>? = null
 
     @Volatile
     private var channel: MethodChannel? = null
@@ -189,19 +191,62 @@ object AndroidNativeBridgeHost {
         }
     }
 
-    fun notifyClipboardChanged(text: String, isSensitive: Boolean) {
-        val activeChannel = channel ?: return
-        mainHandler.post {
-            try {
-                activeChannel.invokeMethod(
-                    "onClipboardChanged",
-                    mapOf(
-                        "text" to text,
-                        "isSensitive" to isSensitive,
+    fun notifyClipboardChanged(
+        text: String,
+        isSensitive: Boolean,
+        force: Boolean = false,
+        fromQuickTile: Boolean = false,
+    ) {
+        val payload = mapOf<String, Any?>(
+            "text" to text,
+            "isSensitive" to isSensitive,
+            "force" to force,
+            "fromQuickTile" to fromQuickTile,
+        )
+        val activeChannel = channel
+        if (activeChannel != null && dartReady) {
+            mainHandler.post {
+                try {
+                    activeChannel.invokeMethod(
+                        "onClipboardChanged",
+                        payload,
+                        object : MethodChannel.Result {
+                            override fun success(result: Any?) {}
+                            override fun error(errorCode: String, errorMessage: String?, errorDetails: Any?) {
+                                pendingClipboardSync = payload
+                            }
+                            override fun notImplemented() {
+                                dartReady = false
+                                pendingClipboardSync = payload
+                            }
+                        }
                     )
-                )
-            } catch (_: Throwable) {}
+                } catch (_: Throwable) {
+                    pendingClipboardSync = payload
+                }
+            }
+        } else {
+            pendingClipboardSync = payload
         }
+    }
+
+    fun dispatchSilentClipboardSync(context: Context, text: String, isSensitive: Boolean) {
+        notifyClipboardChanged(
+            text = text,
+            isSensitive = isSensitive,
+            force = true,
+            fromQuickTile = true,
+        )
+        if (channel == null) {
+            launchMainActivityIfCold(context)
+        }
+    }
+
+    fun consumePendingClipboardSync(): Map<String, Any?>? {
+        dartReady = true
+        val payload = pendingClipboardSync
+        pendingClipboardSync = null
+        return payload
     }
 
     fun bringMainActivityToFront(context: Context) {

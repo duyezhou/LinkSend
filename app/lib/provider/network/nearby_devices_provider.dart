@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:collection/collection.dart';
 import 'package:localsend_app/chat/chat_provider.dart';
+import 'package:localsend_app/clipboard/clipboard_sync_provider.dart';
 import 'package:localsend_app/model/persistence/favorite_device.dart';
 import 'package:localsend_app/model/state/nearby_devices_state.dart';
 import 'package:localsend_app/provider/favorites_provider.dart';
@@ -126,6 +127,13 @@ class RegisterDeviceAction extends AsyncReduxAction<NearbyDevicesService, Nearby
       try {
         unawaited(notifier._ref!.notifier(chatProvider).syncOnlineDeviceEndpoint(device));
       } catch (_) {}
+      unawaited(
+        Future.microtask(() {
+          try {
+            unawaited(notifier._ref!.notifier(clipboardSyncProvider).onPeerDeviceOnline(device));
+          } catch (_) {}
+        }),
+      );
     }
     return state.copyWith(
       devices: {...state.devices}..update(device.fingerprint, (_) => device, ifAbsent: () => device),

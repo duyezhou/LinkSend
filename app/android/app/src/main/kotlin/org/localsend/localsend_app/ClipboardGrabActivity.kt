@@ -1,9 +1,11 @@
 package org.localsend.localsend_app
 
 import android.app.Activity
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -21,6 +23,12 @@ import kotlin.concurrent.thread
  * to the default paired peer and finishes immediately.
  */
 class ClipboardGrabActivity : Activity() {
+    companion object {
+        const val EXTRA_MODE = "mode"
+        const val MODE_QUICK_SEND = "quick_send"
+        const val MODE_CLIPBOARD_SYNC = "clipboard_sync"
+    }
+
     private val mainHandler = Handler(Looper.getMainLooper())
     private var handled = false
 
@@ -52,10 +60,16 @@ class ClipboardGrabActivity : Activity() {
     }
 
     private fun captureAndDispatchClipboard() {
+        val mode = intent?.getStringExtra(EXTRA_MODE) ?: MODE_QUICK_SEND
         val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         val clip = runCatching { clipboard?.primaryClip }.getOrNull()
         if (clip == null || clip.itemCount <= 0) {
-            Toast.makeText(applicationContext, "剪贴板为空，暂无可发送内容", Toast.LENGTH_SHORT).show()
+            val emptyMsg = if (mode == MODE_CLIPBOARD_SYNC) {
+                "剪贴板为空，暂无可同步文本"
+            } else {
+                "剪贴板为空，暂无可发送内容"
+            }
+            Toast.makeText(applicationContext, emptyMsg, Toast.LENGTH_SHORT).show()
             finishSilently()
             return
         }
@@ -75,6 +89,27 @@ class ClipboardGrabActivity : Activity() {
             }
         }
         val combinedText = textParts.joinToString("\n").trim()
+
+        if (mode == MODE_CLIPBOARD_SYNC) {
+            if (combinedText.isEmpty()) {
+                Toast.makeText(applicationContext, "剪贴板为空，暂无可同步文本", Toast.LENGTH_SHORT).show()
+                finishSilently()
+                return
+            }
+            if (combinedText.toByteArray(Charsets.UTF_8).size > 256 * 1024) {
+                Toast.makeText(applicationContext, "剪贴板文本超过 256KB，暂不支持同步", Toast.LENGTH_SHORT).show()
+                finishSilently()
+                return
+            }
+            val isSensitive = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                clip.description?.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE, false) == true
+            } else {
+                clip.description?.extras?.getBoolean("android.content.extra.IS_SENSITIVE", false) == true
+            }
+            AndroidNativeBridgeHost.dispatchSilentClipboardSync(this, combinedText, isSensitive)
+            finishSilently()
+            return
+        }
 
         if (uris.isEmpty() && combinedText.isEmpty()) {
             Toast.makeText(applicationContext, "剪贴板为空，暂无可发送内容", Toast.LENGTH_SHORT).show()

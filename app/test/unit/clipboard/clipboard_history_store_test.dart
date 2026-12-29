@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:localsend_app/clipboard/clipboard_history_store.dart';
 import 'package:localsend_app/clipboard/clipboard_sync_provider.dart';
 import 'package:localsend_app/provider/persistence_provider.dart';
+import 'package:localsend_isolates/model/device.dart';
 import 'package:path/path.dart' as p;
 import 'package:refena_flutter/refena_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -134,6 +135,7 @@ void main() {
               historyStore: ClipboardHistoryStore(overrideDir: tempDir),
               broadcastOverride: ({required text, required isSensitive}) async {
                 sent.add((text: text, isSensitive: isSensitive));
+                return 1;
               },
               applyLocalOverride: ({required text, required isSensitive}) async {
                 applied.add((text: text, isSensitive: isSensitive));
@@ -184,6 +186,93 @@ void main() {
       expect(sent.length, 3);
       expect(sent.last.isSensitive, isTrue);
       expect(container.read(clipboardSyncProvider).history.any((e) => e.text == 'TopSecret#99'), isFalse);
+
+      container.dispose(clipboardSyncProvider);
+    });
+
+    test('retries undelivered clipboard, auto-flushes on peer online, respects TTL, and supports force', () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final delivered = <({String text, bool isSensitive})>[];
+      var deliverCount = 0;
+      var currentTime = DateTime.utc(2026, 12, 29, 22, 0, 0);
+
+      final fakePeer = Device(
+        signalingId: null,
+        ip: '192.168.1.50',
+        version: '2.3.0',
+        port: 53317,
+        https: true,
+        fingerprint: 'PEER_FP_1',
+        alias: 'WorkPC',
+        deviceModel: 'Windows',
+        deviceType: DeviceType.desktop,
+        download: false,
+        channels: const [],
+      );
+
+      final container = RefenaContainer(
+        overrides: [
+          persistenceProvider.overrideWithValue(PersistenceService.forTest(prefs)),
+          clipboardSyncProvider.overrideWithNotifier(
+            (ref) => ClipboardSyncService(
+              historyStore: ClipboardHistoryStore(overrideDir: tempDir),
+              broadcastOverride: ({required text, required isSensitive}) async {
+                if (deliverCount > 0) {
+                  delivered.add((text: text, isSensitive: isSensitive));
+                }
+                return deliverCount;
+              },
+              now: () => currentTime,
+            ),
+          ),
+        ],
+      );
+      final service = container.notifier(clipboardSyncProvider);
+
+      // First attempt fails (0 peers reachable) -> must NOT lock dedup.
+      final r1 = await service.handleLocalClipboardChange(text: 'acceptance text', isSensitive: false);
+      expect(r1.deliveredCount, 0);
+      expect(delivered, isEmpty);
+
+      // Retry same text once peer is reachable -> succeeds.
+      deliverCount = 1;
+      final r2 = await service.handleLocalClipboardChange(text: 'acceptance text', isSensitive: false);
+      expect(r2.deliveredCount, 1);
+      expect(delivered.length, 1);
+
+      // Repeat identical text after successful delivery -> deduplicated unless force=true.
+      final r3 = await service.handleLocalClipboardChange(text: 'acceptance text', isSensitive: false);
+      expect(r3.deliveredCount, 0);
+      expect(r3.blockedReason, 'already_synced');
+      expect(delivered.length, 1);
+
+      final r4 = await service.handleLocalClipboardChange(text: 'acceptance text', isSensitive: false, force: true);
+      expect(r4.deliveredCount, 1);
+      expect(delivered.length, 2);
+
+      // Queue new pending text while offline, then flush via onPeerDeviceOnline within TTL.
+      deliverCount = 0;
+      await service.handleLocalClipboardChange(text: 'pending msg', isSensitive: false);
+      expect(delivered.length, 2);
+
+      deliverCount = 1;
+      currentTime = currentTime.add(const Duration(seconds: 30));
+      await service.onPeerDeviceOnline(fakePeer);
+      expect(delivered.length, 3);
+      expect(delivered.last.text, 'pending msg');
+
+      // Already flushed -> subsequent online event does not resend.
+      await service.onPeerDeviceOnline(fakePeer);
+      expect(delivered.length, 3);
+
+      // Pending text older than 2 minutes expires and is not sent.
+      deliverCount = 0;
+      await service.handleLocalClipboardChange(text: 'stale msg', isSensitive: false);
+      deliverCount = 1;
+      currentTime = currentTime.add(const Duration(minutes: 3));
+      await service.onPeerDeviceOnline(fakePeer);
+      expect(delivered.length, 3);
 
       container.dispose(clipboardSyncProvider);
     });

@@ -18,7 +18,11 @@ import 'package:refena_flutter/refena_flutter.dart';
 final _logger = Logger('AndroidNativeBridge');
 
 typedef AutoPhotoCapturedCallback = void Function(String path);
-typedef ClipboardChangedCallback = void Function(String text, bool isSensitive);
+typedef ClipboardChangedCallback = Future<({int deliveredCount, String? blockedReason})> Function(
+  String text,
+  bool isSensitive, {
+  bool force,
+});
 
 class AndroidNativeBridge {
   AndroidNativeBridge._();
@@ -86,6 +90,15 @@ class AndroidNativeBridge {
       }
     } catch (e) {
       _logger.fine('consumePendingClipboardPayloads skipped: $e');
+    }
+
+    try {
+      final pendingSync = await _channel.invokeMethod<Map<dynamic, dynamic>>('consumePendingClipboardSync');
+      if (pendingSync != null) {
+        await _handleClipboardSyncPayload(pendingSync);
+      }
+    } catch (e) {
+      _logger.fine('consumePendingClipboardSync skipped: $e');
     }
   }
 
@@ -322,15 +335,47 @@ class AndroidNativeBridge {
         _recentDownloadsChangedCallback?.call();
       case 'onClipboardChanged':
         if (call.arguments is Map) {
-          final map = call.arguments as Map;
-          final text = map['text'] as String? ?? '';
-          final isSensitive = map['isSensitive'] == true;
-          if (text.isNotEmpty) {
-            _clipboardChangedCallback?.call(text, isSensitive);
-          }
+          await _handleClipboardSyncPayload(call.arguments as Map);
         }
     }
     return null;
+  }
+
+  Future<void> _handleClipboardSyncPayload(Map<dynamic, dynamic> map) async {
+    final text = map['text'] as String? ?? '';
+    final isSensitive = map['isSensitive'] == true;
+    final force = map['force'] == true;
+    final fromQuickTile = map['fromQuickTile'] == true;
+    if (text.isEmpty) return;
+    final cb = _clipboardChangedCallback;
+    if (cb == null) return;
+    final res = await cb(text, isSensitive, force: force);
+    if (!fromQuickTile) return;
+    if (res.deliveredCount > 0) {
+      await _showFeedback(
+        title: '剪贴板已同步',
+        message: '已同步到电脑剪贴板',
+        isError: false,
+      );
+    } else if (res.blockedReason == 'sensitive_blocked') {
+      await _showFeedback(
+        title: '已拦截密码',
+        message: '密码默认不同步，可在设置中开启',
+        isError: false,
+      );
+    } else if (res.blockedReason == 'disabled') {
+      await _showFeedback(
+        title: '剪贴板同步已关闭',
+        message: '请先在 LinkSend 设置中开启剪贴板同步',
+        isError: false,
+      );
+    } else {
+      await _showFeedback(
+        title: '同步失败',
+        message: '未连接到配对电脑，请确认在同一局域网',
+        isError: true,
+      );
+    }
   }
 
   Future<void> _handleDirectSharePayload(dynamic raw) async {
