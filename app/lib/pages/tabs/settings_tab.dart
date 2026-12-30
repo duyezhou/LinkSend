@@ -21,6 +21,7 @@ import 'package:localsend_app/provider/settings_provider.dart';
 import 'package:localsend_app/provider/update_provider.dart';
 import 'package:localsend_app/provider/version_provider.dart';
 import 'package:localsend_app/remote/widgets/remote_settings_section.dart';
+import 'package:localsend_app/ui/linksend_motion.dart';
 import 'package:localsend_app/util/alias_generator.dart';
 import 'package:localsend_app/util/device_type_ext.dart';
 import 'package:localsend_app/util/i18n.dart';
@@ -659,9 +660,8 @@ class SettingsTab extends StatelessWidget {
 class _SettingsEntry extends StatelessWidget {
   final String label;
   final Widget child;
-  final String? description;
 
-  const _SettingsEntry({required this.label, required this.child, this.description});
+  const _SettingsEntry({required this.label, required this.child});
 
   @override
   Widget build(BuildContext context) {
@@ -670,17 +670,7 @@ class _SettingsEntry extends StatelessWidget {
       child: Row(
         children: [
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(label),
-                if (description != null)
-                  Text(
-                    description!,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
-                  ),
-              ],
-            ),
+            child: Text(label),
           ),
           const SizedBox(width: 10),
           SizedBox(
@@ -693,7 +683,7 @@ class _SettingsEntry extends StatelessWidget {
   }
 }
 
-/// A specialized version of [_SettingsEntry].
+/// A specialized version of [_SettingsEntry] with a spring-animated pill switch.
 class _BooleanEntry extends StatelessWidget {
   final String label;
   final bool value;
@@ -710,30 +700,29 @@ class _BooleanEntry extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return _SettingsEntry(
-      label: label,
-      description: description,
-      child: Stack(
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: Row(
         children: [
-          Container(
-            width: double.infinity,
-            height: 50,
-            decoration: BoxDecoration(
-              color: theme.inputDecorationTheme.fillColor,
-              borderRadius: theme.inputDecorationTheme.borderRadius,
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label, style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w500)),
+                if (description != null) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    description!,
+                    style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                  ),
+                ],
+              ],
             ),
           ),
-          Positioned.fill(
-            child: Center(
-              child: Switch(
-                value: value,
-                onChanged: onChanged,
-                activeTrackColor: theme.colorScheme.primary,
-                activeThumbColor: theme.colorScheme.onPrimary,
-                inactiveThumbColor: theme.colorScheme.outline,
-                inactiveTrackColor: theme.colorScheme.surface,
-              ),
-            ),
+          const SizedBox(width: 14),
+          SpringSwitch(
+            value: value,
+            onChanged: onChanged,
           ),
         ],
       ),
@@ -741,7 +730,7 @@ class _BooleanEntry extends StatelessWidget {
   }
 }
 
-/// A specialized version of [_SettingsEntry].
+/// A specialized version of [_SettingsEntry] with a glass-tinted pill button.
 class _ButtonEntry extends StatelessWidget {
   final String label;
   final String buttonLabel;
@@ -755,21 +744,30 @@ class _ButtonEntry extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final glass = LinkSendGlassColors.of(context);
     return _SettingsEntry(
       label: label,
-      child: TextButton(
-        style: TextButton.styleFrom(
-          backgroundColor: Theme.of(context).inputDecorationTheme.fillColor,
-          shape: RoundedRectangleBorder(borderRadius: Theme.of(context).inputDecorationTheme.borderRadius),
-          foregroundColor: Theme.of(context).colorScheme.onSurface,
-        ),
-        onPressed: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 5),
-          child: Text(
-            buttonLabel,
-            style: Theme.of(context).textTheme.titleMedium,
-            textAlign: TextAlign.center,
+      child: TactilePress(
+        scale: 0.96,
+        child: TextButton(
+          style: TextButton.styleFrom(
+            backgroundColor: glass.accent.withValues(alpha: theme.brightness == Brightness.dark ? 0.14 : 0.10),
+            side: BorderSide(color: glass.accent.withValues(alpha: 0.32)),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            foregroundColor: glass.accent,
+          ),
+          onPressed: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Text(
+              buttonLabel,
+              style: theme.textTheme.labelLarge?.copyWith(
+                color: glass.accent,
+                fontWeight: FontWeight.w600,
+              ),
+              textAlign: TextAlign.center,
+            ),
           ),
         ),
       ),
@@ -785,24 +783,45 @@ class _SettingsSection extends StatelessWidget {
   const _SettingsSection({
     required this.title,
     required this.children,
-    this.padding = const EdgeInsets.only(bottom: 15),
+    this.padding = const EdgeInsets.only(bottom: 14),
   });
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final glass = LinkSendGlassColors.of(context);
     return Padding(
       padding: padding,
-      child: Card(
-        child: Padding(
-          padding: const EdgeInsets.only(left: 15, right: 15, top: 15),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(title, style: Theme.of(context).textTheme.titleMedium),
-              const SizedBox(height: 10),
-              ...children,
-            ],
-          ),
+      child: LinkSendGlassSurface(
+        enableBlur: false,
+        borderRadius: BorderRadius.circular(16),
+        padding: const EdgeInsets.only(left: 16, right: 16, top: 16, bottom: 2),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 3,
+                  height: 14,
+                  decoration: BoxDecoration(
+                    color: glass.accent,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  title,
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.1,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            ...children,
+          ],
         ),
       ),
     );

@@ -14,6 +14,7 @@ import 'package:localsend_app/quick_share/quick_share_dialog.dart';
 import 'package:localsend_app/remote/remote_provider.dart';
 import 'package:localsend_app/remote/widgets/manual_connect_dialog.dart';
 import 'package:localsend_app/remote/widgets/remote_session_page.dart';
+import 'package:localsend_app/ui/linksend_motion.dart';
 import 'package:localsend_app/util/ui/snackbar.dart';
 import 'package:localsend_isolates/model/device.dart';
 import 'package:refena_flutter/refena_flutter.dart';
@@ -305,19 +306,29 @@ class _ChatTabState extends State<ChatTab> with Refena {
 
         final selectedFp = chatState.selectedPeerFingerprint;
         final pendingShare = chatState.pendingSharePayload;
-        // Auto-collapse into a 60px icon strip once a chat is open, unless expanded or sharing files.
+        // Auto-collapse into a 64px icon strip once a chat is open, unless expanded or sharing files.
         final showCollapsedRail = selectedFp != null && !_sidebarExpanded && pendingShare == null;
-        final expandedSidebarWidth = constraints.maxWidth >= 840 ? 264.0 : 232.0;
+        final expandedSidebarWidth = constraints.maxWidth >= 840 ? 276.0 : 244.0;
+        final glass = LinkSendGlassColors.of(context);
 
         return Row(
           children: [
-            SizedBox(
-              width: showCollapsedRail ? 60 : expandedSidebarWidth,
+            AnimatedContainer(
+              duration: LinkSendMotion.layout,
+              curve: LinkSendMotion.fluidLayout,
+              width: showCollapsedRail ? 64 : expandedSidebarWidth,
               child: showCollapsedRail
                   ? _buildCollapsedPeerRail(context, remoteSessions, items, selectedFp)
-                  : _buildPeerListPane(context, chatState, remoteSessions, items, groups, true),
+                  : ClipRect(
+                      child: OverflowBox(
+                        alignment: AlignmentDirectional.topStart,
+                        minWidth: expandedSidebarWidth,
+                        maxWidth: expandedSidebarWidth,
+                        child: _buildPeerListPane(context, chatState, remoteSessions, items, groups, true),
+                      ),
+                    ),
             ),
-            const VerticalDivider(width: 1),
+            Container(width: 1, color: glass.borderColor),
             Expanded(
               child: selectedFp != null
                   ? ChatConversationView(
@@ -339,23 +350,30 @@ class _ChatTabState extends State<ChatTab> with Refena {
     String selectedFp,
   ) {
     final theme = Theme.of(context);
+    final glass = LinkSendGlassColors.of(context);
     final otherUnread = items
         .where((e) => e.fingerprint != selectedFp)
         .fold<int>(0, (sum, e) => sum + (e.peer?.unreadCount ?? 0));
 
-    return Material(
-      color: theme.colorScheme.surfaceContainerLow,
+    return LinkSendGlassSurface(
+      enableBlur: false,
+      borderRadius: BorderRadius.zero,
+      showSpecularSheen: false,
+      border: const Border(),
       child: Column(
         children: [
-          const SizedBox(height: 8),
+          const SizedBox(height: 10),
           IconButton(
             tooltip: '展开对话列表',
             icon: otherUnread > 0
-                ? Badge.count(count: otherUnread, child: const Icon(Icons.view_sidebar_outlined))
+                ? Badge(
+                    label: NumberFlowText('$otherUnread', style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700)),
+                    child: const Icon(Icons.view_sidebar_outlined),
+                  )
                 : const Icon(Icons.view_sidebar_outlined),
             onPressed: () => setState(() => _sidebarExpanded = true),
           ),
-          const Divider(height: 12, indent: 10, endIndent: 10),
+          Divider(height: 14, indent: 12, endIndent: 12, color: glass.borderColor),
           Expanded(
             child: ListView.builder(
               padding: const EdgeInsets.symmetric(vertical: 4),
@@ -367,16 +385,30 @@ class _ChatTabState extends State<ChatTab> with Refena {
                 final isOnline = item.onlineDevice != null;
                 final rune = item.alias.trim().isNotEmpty ? String.fromCharCode(item.alias.trim().runes.first) : '?';
 
-                Widget avatar = Container(
+                Widget avatar = AnimatedContainer(
+                  duration: LinkSendMotion.fast,
+                  curve: LinkSendMotion.snappy,
                   width: 40,
                   height: 40,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
+                    gradient: isSelected
+                        ? LinearGradient(colors: [glass.accent, glass.accentSecondary])
+                        : null,
                     color: isSelected
-                        ? theme.colorScheme.primary
+                        ? null
                         : (isOnline ? theme.colorScheme.primaryContainer : theme.colorScheme.surfaceContainerHighest),
-                    border: isSelected
-                        ? Border.all(color: theme.colorScheme.primary, width: 2)
+                    border: Border.all(
+                      color: isSelected ? glass.accent : glass.borderColor,
+                      width: isSelected ? 1.6 : 1,
+                    ),
+                    boxShadow: isSelected
+                        ? [
+                            BoxShadow(
+                              color: glass.accent.withValues(alpha: 0.35),
+                              blurRadius: 10,
+                            ),
+                          ]
                         : null,
                   ),
                   alignment: Alignment.center,
@@ -386,7 +418,7 @@ class _ChatTabState extends State<ChatTab> with Refena {
                       fontWeight: FontWeight.bold,
                       fontSize: 15,
                       color: isSelected
-                          ? theme.colorScheme.onPrimary
+                          ? const Color(0xFF042F2E)
                           : (isOnline ? theme.colorScheme.onPrimaryContainer : theme.colorScheme.onSurfaceVariant),
                     ),
                   ),
@@ -399,21 +431,23 @@ class _ChatTabState extends State<ChatTab> with Refena {
                     Positioned(
                       right: -1,
                       bottom: -1,
-                      child: Container(
-                        width: 11,
-                        height: 11,
-                        decoration: BoxDecoration(
-                          color: isOnline ? Colors.green : Colors.grey,
-                          shape: BoxShape.circle,
-                          border: Border.all(color: theme.colorScheme.surface, width: 2),
-                        ),
-                      ),
+                      child: OnlineStatusDot(online: isOnline, size: 11, borderColor: glass.glassFillStrong),
                     ),
                     if (unread > 0)
                       Positioned(
-                        right: -4,
-                        top: -4,
-                        child: Badge.count(count: unread),
+                        right: -5,
+                        top: -5,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                          decoration: BoxDecoration(
+                            color: glass.accent,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: NumberFlowText(
+                            '$unread',
+                            style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Color(0xFF042F2E)),
+                          ),
+                        ),
                       ),
                   ],
                 );
@@ -423,13 +457,16 @@ class _ChatTabState extends State<ChatTab> with Refena {
                   child: Center(
                     child: Tooltip(
                       message: '${item.alias}${item.onlineDevice?.ip != null ? ' (${item.onlineDevice!.ip})' : ''}',
-                      child: GestureDetector(
-                        onSecondaryTapUp: (d) => _showPeerContextMenu(context, item, globalPos: d.globalPosition),
-                        onLongPressStart: (d) => _showPeerContextMenu(context, item, globalPos: d.globalPosition),
-                        child: InkWell(
-                          customBorder: const CircleBorder(),
-                          onTap: () => _onTapPeer(context, item, true),
-                          child: avatar,
+                      child: TactilePress(
+                        scale: 0.92,
+                        child: GestureDetector(
+                          onSecondaryTapUp: (d) => _showPeerContextMenu(context, item, globalPos: d.globalPosition),
+                          onLongPressStart: (d) => _showPeerContextMenu(context, item, globalPos: d.globalPosition),
+                          child: InkWell(
+                            customBorder: const CircleBorder(),
+                            onTap: () => _onTapPeer(context, item, true),
+                            child: avatar,
+                          ),
                         ),
                       ),
                     ),
@@ -438,13 +475,13 @@ class _ChatTabState extends State<ChatTab> with Refena {
               },
             ),
           ),
-          const Divider(height: 12, indent: 10, endIndent: 10),
+          Divider(height: 14, indent: 12, endIndent: 12, color: glass.borderColor),
           if (remoteSessions.isNotEmpty)
             IconButton(
               visualDensity: VisualDensity.compact,
               tooltip: '返回活跃远控会话 (${remoteSessions.length})',
-              icon: Badge.count(
-                count: remoteSessions.length,
+              icon: Badge(
+                label: NumberFlowText('${remoteSessions.length}', style: const TextStyle(fontSize: 10)),
                 child: const Icon(Icons.desktop_windows_rounded, size: 20),
               ),
               onPressed: () {
@@ -474,7 +511,7 @@ class _ChatTabState extends State<ChatTab> with Refena {
             icon: const Icon(Icons.settings_outlined, size: 20),
             onPressed: () => _openSettings(context),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 10),
         ],
       ),
     );
@@ -489,33 +526,75 @@ class _ChatTabState extends State<ChatTab> with Refena {
     bool isSplit,
   ) {
     final theme = Theme.of(context);
+    final glass = LinkSendGlassColors.of(context);
     final selectedFp = chatState.selectedPeerFingerprint;
     final pendingShare = chatState.pendingSharePayload;
     final hasAnyFav = chatState.peers.values.any((p) => p.favorite);
+    final onlineCount = items.where((e) => e.onlineDevice != null).length;
 
     return Column(
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 10, 4, 6),
+        LinkSendGlassSurface(
+          enableBlur: true,
+          borderRadius: BorderRadius.zero,
+          border: Border(bottom: BorderSide(color: glass.borderColor, width: 1)),
+          padding: const EdgeInsets.fromLTRB(12, 10, 6, 10),
           child: Row(
             children: [
-              Assets.img.logo128.image(width: 24, height: 24),
-              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.all(4),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(10),
+                  color: glass.accent.withValues(alpha: 0.12),
+                  border: Border.all(color: glass.accent.withValues(alpha: 0.25)),
+                ),
+                child: Assets.img.logo128.image(width: 20, height: 20),
+              ),
+              const SizedBox(width: 9),
               Expanded(
-                child: Text(
-                  'LinkSend',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Flexible(
+                      child: Text(
+                        'LinkSend',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: -0.2,
+                        ),
+                      ),
+                    ),
+                    if (onlineCount > 0) ...[
+                      const SizedBox(width: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(999),
+                          color: glass.onlineEmerald.withValues(alpha: 0.15),
+                          border: Border.all(color: glass.onlineEmerald.withValues(alpha: 0.35)),
+                        ),
+                        child: NumberFlowText(
+                          '$onlineCount',
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                            color: glass.onlineEmerald,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ),
               if (remoteSessions.isNotEmpty)
                 IconButton(
                   visualDensity: VisualDensity.compact,
                   tooltip: '返回活跃远控会话 (${remoteSessions.length})',
-                  icon: Badge.count(
-                    count: remoteSessions.length,
-                    child: const Icon(Icons.desktop_windows_rounded, size: 20),
+                  icon: Badge(
+                    label: NumberFlowText('${remoteSessions.length}', style: const TextStyle(fontSize: 10)),
+                    child: const Icon(Icons.desktop_windows_rounded, size: 19),
                   ),
                   onPressed: () {
                     final activeId = ref.read(remoteProvider).activeSessionId ?? remoteSessions.keys.last;
@@ -574,51 +653,51 @@ class _ChatTabState extends State<ChatTab> with Refena {
         ),
         if (hasAnyFav || groups.isNotEmpty)
           SizedBox(
-            height: 38,
+            height: 44,
             child: ListView(
               scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
               children: [
                 Padding(
                   padding: const EdgeInsets.only(right: 6),
-                  child: ChoiceChip(
-                    visualDensity: VisualDensity.compact,
+                  child: GlassFilterPill(
                     label: const Text('全部'),
                     selected: _selectedGroupFilter == '__ALL__',
-                    onSelected: (_) => setState(() => _selectedGroupFilter = '__ALL__'),
+                    onTap: () => setState(() => _selectedGroupFilter = '__ALL__'),
                   ),
                 ),
                 if (hasAnyFav)
                   Padding(
                     padding: const EdgeInsets.only(right: 6),
-                    child: ChoiceChip(
-                      visualDensity: VisualDensity.compact,
+                    child: GlassFilterPill(
                       label: const Text('收藏'),
                       selected: _selectedGroupFilter == '__FAV__',
-                      onSelected: (_) => setState(() => _selectedGroupFilter = '__FAV__'),
+                      onTap: () => setState(() => _selectedGroupFilter = '__FAV__'),
                     ),
                   ),
                 for (final g in groups)
                   Padding(
                     padding: const EdgeInsets.only(right: 6),
-                    child: ChoiceChip(
-                      visualDensity: VisualDensity.compact,
+                    child: GlassFilterPill(
                       label: Text(g),
                       selected: _selectedGroupFilter == g,
-                      onSelected: (_) => setState(() => _selectedGroupFilter = g),
+                      onTap: () => setState(() => _selectedGroupFilter = g),
                     ),
                   ),
               ],
             ),
           ),
         if (pendingShare != null)
-          Material(
-            color: theme.colorScheme.tertiaryContainer,
-            child: Padding(
+          Padding(
+            padding: const EdgeInsets.fromLTRB(10, 8, 10, 2),
+            child: LinkSendGlassSurface(
+              borderRadius: BorderRadius.circular(14),
+              color: theme.colorScheme.tertiaryContainer.withValues(alpha: 0.85),
+              border: Border.all(color: glass.accent.withValues(alpha: 0.35)),
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               child: Row(
                 children: [
-                  Icon(Icons.share_rounded, size: 18, color: theme.colorScheme.onTertiaryContainer),
+                  Icon(Icons.share_rounded, size: 17, color: theme.colorScheme.onTertiaryContainer),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
@@ -628,48 +707,61 @@ class _ChatTabState extends State<ChatTab> with Refena {
                   ),
                   IconButton(
                     visualDensity: VisualDensity.compact,
-                    icon: Icon(Icons.close, size: 18, color: theme.colorScheme.onTertiaryContainer),
+                    icon: Icon(Icons.close, size: 17, color: theme.colorScheme.onTertiaryContainer),
                     onPressed: () => ref.notifier(chatProvider).setPendingSharePayload(null),
                   ),
                 ],
               ),
             ),
           ),
-        const Divider(height: 1),
         Expanded(
           child: items.isEmpty
               ? Center(
                   child: Padding(
                     padding: const EdgeInsets.all(20),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.wifi_tethering_rounded, size: 44, color: theme.colorScheme.outline),
-                        const SizedBox(height: 12),
-                        const Text('正在搜索局域网设备...'),
-                        const SizedBox(height: 10),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          alignment: WrapAlignment.center,
-                          children: [
-                            FilledButton.tonalIcon(
-                              onPressed: () => ref.global.dispatchAsync(StartSmartScan()),
-                              icon: const Icon(Icons.search, size: 18),
-                              label: const Text('扫描'),
+                    child: LinkSendGlassSurface(
+                      borderRadius: BorderRadius.circular(20),
+                      padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 24),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 56,
+                            height: 56,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: glass.accent.withValues(alpha: 0.14),
+                              border: Border.all(color: glass.accent.withValues(alpha: 0.32)),
                             ),
-                            OutlinedButton.icon(
-                              onPressed: () => _openManualConnect(context, isSplit),
-                              icon: const Icon(Icons.add_link_rounded, size: 18),
-                              label: const Text('IP 直连'),
-                            ),
-                          ],
-                        ),
-                      ],
+                            child: Icon(Icons.wifi_tethering_rounded, size: 28, color: glass.accent),
+                          ),
+                          const SizedBox(height: 14),
+                          Text('正在搜索局域网设备...', style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600)),
+                          const SizedBox(height: 12),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            alignment: WrapAlignment.center,
+                            children: [
+                              FilledButton.tonalIcon(
+                                onPressed: () => ref.global.dispatchAsync(StartSmartScan()),
+                                icon: const Icon(Icons.search, size: 18),
+                                label: const Text('扫描'),
+                              ),
+                              OutlinedButton.icon(
+                                onPressed: () => _openManualConnect(context, isSplit),
+                                icon: const Icon(Icons.add_link_rounded, size: 18),
+                                label: const Text('IP 直连'),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 )
               : ListView.builder(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
                   itemCount: items.length,
                   itemBuilder: (context, index) {
                     final item = items[index];
@@ -679,78 +771,143 @@ class _ChatTabState extends State<ChatTab> with Refena {
                     final isFav = item.peer?.favorite == true;
                     final preview = item.peer?.lastMessagePreview;
                     final groupTag = item.peer?.groupName;
+                    final isOnline = item.onlineDevice != null;
 
-                    final tile = ListTile(
-                      dense: isSplit,
-                      visualDensity: isSplit ? VisualDensity.compact : VisualDensity.standard,
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
-                      selected: isSelected,
-                      selectedTileColor: theme.colorScheme.secondaryContainer.withValues(alpha: 0.5),
-                      leading: Stack(
-                        children: [
-                          CircleAvatar(
-                            radius: isSplit ? 18 : 20,
-                            backgroundColor: item.onlineDevice != null
-                                ? theme.colorScheme.primaryContainer
-                                : theme.colorScheme.surfaceContainerHighest,
-                            child: Icon(
-                              Icons.devices_rounded,
-                              size: isSplit ? 18 : 20,
-                              color: item.onlineDevice != null
-                                  ? theme.colorScheme.onPrimaryContainer
-                                  : theme.colorScheme.onSurfaceVariant,
+                    final tile = Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 3),
+                      child: TactilePress(
+                        scale: 0.985,
+                        child: AnimatedContainer(
+                          duration: LinkSendMotion.fast,
+                          curve: LinkSendMotion.snappy,
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(14),
+                            color: isSelected
+                                ? glass.accent.withValues(alpha: theme.brightness == Brightness.dark ? 0.16 : 0.12)
+                                : glass.glassFillStrong,
+                            border: Border.all(
+                              color: isSelected ? glass.accent.withValues(alpha: 0.55) : glass.borderColor,
+                              width: 1,
                             ),
                           ),
-                          Positioned(
-                            right: 0,
-                            bottom: 0,
-                            child: Container(
-                              width: 10,
-                              height: 10,
-                              decoration: BoxDecoration(
-                                color: item.onlineDevice != null ? Colors.green : Colors.grey,
-                                shape: BoxShape.circle,
-                                border: Border.all(color: theme.colorScheme.surface, width: 2),
+                          child: Material(
+                            color: Colors.transparent,
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(14),
+                              onTap: () => _onTapPeer(context, item, isSplit),
+                              onLongPress: () => _showPeerContextMenu(context, item),
+                              child: Padding(
+                                padding: EdgeInsets.symmetric(horizontal: 12, vertical: isSplit ? 8 : 11),
+                                child: Row(
+                                  children: [
+                                    Stack(
+                                      clipBehavior: Clip.none,
+                                      children: [
+                                        Container(
+                                          width: isSplit ? 38 : 42,
+                                          height: isSplit ? 38 : 42,
+                                          decoration: BoxDecoration(
+                                            shape: BoxShape.circle,
+                                            color: isOnline
+                                                ? theme.colorScheme.primaryContainer
+                                                : theme.colorScheme.surfaceContainerHighest,
+                                            border: Border.all(
+                                              color: isOnline
+                                                  ? glass.accent.withValues(alpha: 0.4)
+                                                  : glass.borderColor,
+                                            ),
+                                          ),
+                                          alignment: Alignment.center,
+                                          child: Icon(
+                                            Icons.devices_rounded,
+                                            size: isSplit ? 19 : 21,
+                                            color: isOnline
+                                                ? theme.colorScheme.onPrimaryContainer
+                                                : theme.colorScheme.onSurfaceVariant,
+                                          ),
+                                        ),
+                                        Positioned(
+                                          right: -1,
+                                          bottom: -1,
+                                          child: OnlineStatusDot(
+                                            online: isOnline,
+                                            size: 11,
+                                            borderColor: isSelected
+                                                ? theme.colorScheme.surfaceContainerHigh
+                                                : glass.glassFillStrong,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Row(
+                                            children: [
+                                              Expanded(
+                                                child: Text(
+                                                  item.alias,
+                                                  maxLines: 1,
+                                                  overflow: TextOverflow.ellipsis,
+                                                  style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+                                                ),
+                                              ),
+                                              if (isFav)
+                                                const Padding(
+                                                  padding: EdgeInsets.only(left: 3),
+                                                  child: Icon(Icons.star_rounded, size: 14, color: Colors.amber),
+                                                ),
+                                              if (isPaired)
+                                                Padding(
+                                                  padding: const EdgeInsets.only(left: 3),
+                                                  child: Icon(Icons.verified_user_rounded, size: 14, color: glass.onlineEmerald),
+                                                ),
+                                            ],
+                                          ),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            [
+                                              if (groupTag != null && groupTag.isNotEmpty) '[$groupTag]',
+                                              (preview != null && preview.isNotEmpty)
+                                                  ? preview
+                                                  : (isOnline ? '在线 · 点击对话或远控' : (item.peer?.lastIp ?? '离线')),
+                                            ].join(' '),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: theme.textTheme.bodySmall?.copyWith(
+                                              color: theme.colorScheme.onSurfaceVariant,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    if (unread > 0) ...[
+                                      const SizedBox(width: 8),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                        decoration: BoxDecoration(
+                                          color: glass.accent,
+                                          borderRadius: BorderRadius.circular(999),
+                                        ),
+                                        child: NumberFlowText(
+                                          '$unread',
+                                          style: const TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w700,
+                                            color: Color(0xFF042F2E),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
                               ),
                             ),
                           ),
-                        ],
+                        ),
                       ),
-                      title: Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              item.alias,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontWeight: FontWeight.w600),
-                            ),
-                          ),
-                          if (isFav)
-                            const Padding(
-                              padding: EdgeInsets.only(left: 3),
-                              child: Icon(Icons.star_rounded, size: 14, color: Colors.amber),
-                            ),
-                          if (isPaired)
-                            const Padding(
-                              padding: EdgeInsets.only(left: 3),
-                              child: Icon(Icons.verified_user, size: 14, color: Colors.green),
-                            ),
-                        ],
-                      ),
-                      subtitle: Text(
-                        [
-                          if (groupTag != null && groupTag.isNotEmpty) '[$groupTag]',
-                          (preview != null && preview.isNotEmpty)
-                              ? preview
-                              : (item.onlineDevice != null ? '在线 · 点击对话或远控' : (item.peer?.lastIp ?? '离线')),
-                        ].join(' '),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      trailing: unread > 0 ? Badge.count(count: unread) : null,
-                      onTap: () => _onTapPeer(context, item, isSplit),
-                      onLongPress: () => _showPeerContextMenu(context, item),
                     );
                     return isSplit
                         ? GestureDetector(
@@ -767,21 +924,40 @@ class _ChatTabState extends State<ChatTab> with Refena {
 
   Widget _buildEmptyRightPane(BuildContext context) {
     final theme = Theme.of(context);
+    final glass = LinkSendGlassColors.of(context);
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.forum_outlined, size: 68, color: theme.colorScheme.outline),
-            const SizedBox(height: 14),
-            Text('在左侧选择一个设备开始对话、互传或远程控制', style: theme.textTheme.titleMedium),
-            const SizedBox(height: 6),
-            Text(
-              '进入对话后左侧列表将自动收起为窄图标栏，最大化聊天空间',
-              style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-            ),
-          ],
+        child: LinkSendGlassSurface(
+          borderRadius: BorderRadius.circular(24),
+          padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 28),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 68,
+                height: 68,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: glass.accent.withValues(alpha: 0.14),
+                  border: Border.all(color: glass.accent.withValues(alpha: 0.30)),
+                ),
+                child: Icon(Icons.forum_outlined, size: 32, color: glass.accent),
+              ),
+              const SizedBox(height: 16),
+              Text(
+                '在左侧选择一个设备开始对话、互传或远程控制',
+                textAlign: TextAlign.center,
+                style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                '进入对话后左侧列表将自动收起为窄图标栏，最大化聊天空间',
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+              ),
+            ],
+          ),
         ),
       ),
     );

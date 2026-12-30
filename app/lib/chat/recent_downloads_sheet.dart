@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:localsend_app/ui/linksend_motion.dart';
 import 'package:localsend_app/util/native/android_native_bridge.dart';
 
 const _ignoredTempExtensions = <String>{
@@ -120,7 +121,8 @@ Future<List<String>?> showRecentDownloadsSheet({
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
-    showDragHandle: true,
+    showDragHandle: false,
+    backgroundColor: Colors.transparent,
     builder: (_) => _RecentDownloadsSheet(
       onOpenSystemPicker: onOpenSystemPicker,
     ),
@@ -298,6 +300,7 @@ class _RecentDownloadsSheetState extends State<_RecentDownloadsSheet> with Widge
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final glass = LinkSendGlassColors.of(context);
     final now = DateTime.now();
     final sources = _availableSources(_files);
     final visibleFiles = _selectedSource == 'all'
@@ -305,38 +308,65 @@ class _RecentDownloadsSheetState extends State<_RecentDownloadsSheet> with Widge
         : _files.where((f) => f.source == _selectedSource).toList();
 
     return SizedBox(
-      height: MediaQuery.of(context).size.height * 0.72,
-      child: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 8, 8),
-            child: Row(
-              children: [
-                Text(
-                  '选择附件',
-                  style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
-                ),
-                const Spacer(),
-                IconButton(
-                  tooltip: '刷新',
-                  onPressed: () => unawaited(_refresh(startWatch: _hasPermission)),
-                  icon: const Icon(Icons.refresh_rounded),
-                ),
-                TextButton.icon(
-                  onPressed: _openSystemPicker,
-                  icon: const Icon(Icons.folder_open_rounded, size: 18),
-                  label: const Text('系统文件'),
-                ),
-              ],
+      height: MediaQuery.of(context).size.height * 0.74,
+      child: LinkSendGlassSurface(
+        enableBlur: true,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        border: Border(
+          top: BorderSide(color: glass.specularHighlight.withValues(alpha: 0.25), width: 1),
+          left: BorderSide(color: glass.borderColor, width: 1),
+          right: BorderSide(color: glass.borderColor, width: 1),
+        ),
+        child: Column(
+          children: [
+            const SizedBox(height: 10),
+            Container(
+              width: 38,
+              height: 4,
+              decoration: BoxDecoration(
+                color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.35),
+                borderRadius: BorderRadius.circular(999),
+              ),
             ),
-          ),
-          if (!_hasPermission)
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-              child: Material(
-                color: theme.colorScheme.secondaryContainer,
-                borderRadius: BorderRadius.circular(12),
-                child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 8, 8),
+              child: Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(6),
+                    decoration: BoxDecoration(
+                      color: glass.accent.withValues(alpha: 0.15),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: glass.accent.withValues(alpha: 0.30)),
+                    ),
+                    child: Icon(Icons.attach_file_rounded, size: 17, color: glass.accent),
+                  ),
+                  const SizedBox(width: 10),
+                  Text(
+                    '选择附件',
+                    style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+                  ),
+                  const Spacer(),
+                  IconButton(
+                    tooltip: '刷新',
+                    onPressed: () => unawaited(_refresh(startWatch: _hasPermission)),
+                    icon: const Icon(Icons.refresh_rounded),
+                  ),
+                  TextButton.icon(
+                    onPressed: _openSystemPicker,
+                    icon: const Icon(Icons.folder_open_rounded, size: 18),
+                    label: const Text('系统文件'),
+                  ),
+                ],
+              ),
+            ),
+            if (!_hasPermission)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                child: LinkSendGlassSurface(
+                  borderRadius: BorderRadius.circular(14),
+                  color: theme.colorScheme.secondaryContainer.withValues(alpha: 0.85),
+                  border: Border.all(color: glass.accent.withValues(alpha: 0.32)),
                   padding: const EdgeInsets.all(12),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -373,167 +403,237 @@ class _RecentDownloadsSheetState extends State<_RecentDownloadsSheet> with Widge
                   ),
                 ),
               ),
-            ),
-          if (_hasPermission && sources.isNotEmpty)
-            SizedBox(
-              height: 42,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.only(right: 8),
-                    child: ChoiceChip(
-                      label: Text('全部 (${_files.length})'),
-                      selected: _selectedSource == 'all',
-                      onSelected: (_) => setState(() => _selectedSource = 'all'),
-                    ),
-                  ),
-                  for (final src in sources)
+            if (_hasPermission && sources.isNotEmpty)
+              SizedBox(
+                height: 44,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                  children: [
                     Padding(
                       padding: const EdgeInsets.only(right: 8),
-                      child: ChoiceChip(
-                        label: Text(src.label),
-                        selected: _selectedSource == src.source,
-                        onSelected: (_) => setState(() => _selectedSource = src.source),
+                      child: GlassFilterPill(
+                        label: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Text('全部 '),
+                            NumberFlowText('${_files.length}'),
+                          ],
+                        ),
+                        selected: _selectedSource == 'all',
+                        onTap: () => setState(() => _selectedSource = 'all'),
                       ),
                     ),
-                ],
-              ),
-            ),
-          const Divider(height: 1),
-          Expanded(
-            child: _loading
-                ? const Center(child: CircularProgressIndicator())
-                : !_hasPermission
-                    ? Center(
-                        child: Text(
-                          '授权后返回此页面将自动显示最新文件',
-                          style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                    for (final src in sources)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: GlassFilterPill(
+                          label: Text(src.label),
+                          selected: _selectedSource == src.source,
+                          onTap: () => setState(() => _selectedSource = src.source),
                         ),
-                      )
-                    : visibleFiles.isEmpty
-                        ? Center(
-                            child: Padding(
-                              padding: const EdgeInsets.all(24),
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(Icons.inbox_outlined, size: 48, color: theme.colorScheme.outline),
-                                  const SizedBox(height: 10),
-                                  Text(
-                                    '近 7 天未发现新下载文档',
-                                    style: theme.textTheme.titleSmall,
-                                  ),
-                                  const SizedBox(height: 6),
-                                  Text(
-                                    '微信文档需点击保存到手机才会出现在 Download/WeiXin 中；也可以点右上角「系统文件」选择。',
-                                    textAlign: TextAlign.center,
-                                    style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          )
-                        : ListView.builder(
-                            itemCount: visibleFiles.length,
-                            itemBuilder: (context, index) {
-                              final file = visibleFiles[index];
-                              final selected = _selectedPaths.contains(file.path);
-                              return ListTile(
-                                selected: selected,
-                                leading: Stack(
-                                  alignment: Alignment.bottomRight,
+                      ),
+                  ],
+                ),
+              ),
+            Divider(height: 1, color: glass.borderColor),
+            Expanded(
+              child: _loading
+                  ? Center(child: CircularProgressIndicator(color: glass.accent))
+                  : !_hasPermission
+                      ? Center(
+                          child: Text(
+                            '授权后返回此页面将自动显示最新文件',
+                            style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                          ),
+                        )
+                      : visibleFiles.isEmpty
+                          ? Center(
+                              child: Padding(
+                                padding: const EdgeInsets.all(24),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
                                   children: [
                                     Container(
-                                      width: 40,
-                                      height: 40,
+                                      width: 56,
+                                      height: 56,
                                       decoration: BoxDecoration(
-                                        color: selected
-                                            ? theme.colorScheme.primaryContainer
-                                            : theme.colorScheme.surfaceContainerHighest,
-                                        borderRadius: BorderRadius.circular(10),
+                                        shape: BoxShape.circle,
+                                        color: glass.accent.withValues(alpha: 0.12),
+                                        border: Border.all(color: glass.accent.withValues(alpha: 0.25)),
                                       ),
-                                      child: Icon(
-                                        selected ? Icons.check_rounded : _iconForExtension(file.extension),
-                                        color: selected ? theme.colorScheme.primary : theme.colorScheme.onSurfaceVariant,
-                                      ),
+                                      child: Icon(Icons.inbox_outlined, size: 28, color: glass.accent),
+                                    ),
+                                    const SizedBox(height: 12),
+                                    Text(
+                                      '近 7 天未发现新下载文档',
+                                      style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+                                    ),
+                                    const SizedBox(height: 6),
+                                    Text(
+                                      '微信文档需点击保存到手机才会出现在 Download/WeiXin 中；也可以点右上角「系统文件」选择。',
+                                      textAlign: TextAlign.center,
+                                      style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
                                     ),
                                   ],
                                 ),
-                                title: Text(
-                                  file.name,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                                subtitle: Row(
-                                  children: [
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                              ),
+                            )
+                          : ListView.builder(
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                              itemCount: visibleFiles.length,
+                              itemBuilder: (context, index) {
+                                final file = visibleFiles[index];
+                                final selected = _selectedPaths.contains(file.path);
+                                return Padding(
+                                  padding: const EdgeInsets.symmetric(vertical: 3.5),
+                                  child: TactilePress(
+                                    scale: 0.985,
+                                    child: AnimatedContainer(
+                                      duration: LinkSendMotion.fast,
+                                      curve: LinkSendMotion.snappy,
                                       decoration: BoxDecoration(
-                                        color: theme.colorScheme.secondaryContainer,
-                                        borderRadius: BorderRadius.circular(4),
+                                        borderRadius: BorderRadius.circular(14),
+                                        color: selected
+                                            ? glass.accent.withValues(alpha: theme.brightness == Brightness.dark ? 0.16 : 0.12)
+                                            : glass.glassFillStrong,
+                                        border: Border.all(
+                                          color: selected ? glass.accent.withValues(alpha: 0.60) : glass.borderColor,
+                                          width: 1,
+                                        ),
                                       ),
-                                      child: Text(
-                                        file.sourceLabel,
-                                        style: theme.textTheme.labelSmall?.copyWith(
-                                          color: theme.colorScheme.onSecondaryContainer,
+                                      child: Material(
+                                        color: Colors.transparent,
+                                        child: InkWell(
+                                          borderRadius: BorderRadius.circular(14),
+                                          onTap: () {
+                                            setState(() {
+                                              if (selected) {
+                                                _selectedPaths.remove(file.path);
+                                              } else {
+                                                _selectedPaths.add(file.path);
+                                              }
+                                            });
+                                          },
+                                          child: Padding(
+                                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                                            child: Row(
+                                              children: [
+                                                Container(
+                                                  width: 40,
+                                                  height: 40,
+                                                  decoration: BoxDecoration(
+                                                    color: selected
+                                                        ? glass.accent
+                                                        : glass.accent.withValues(alpha: 0.12),
+                                                    borderRadius: BorderRadius.circular(10),
+                                                    border: Border.all(
+                                                      color: selected
+                                                          ? glass.accent
+                                                          : glass.accent.withValues(alpha: 0.25),
+                                                    ),
+                                                  ),
+                                                  child: Icon(
+                                                    selected ? Icons.check_rounded : _iconForExtension(file.extension),
+                                                    color: selected ? const Color(0xFF042F2E) : glass.accent,
+                                                  ),
+                                                ),
+                                                const SizedBox(width: 12),
+                                                Expanded(
+                                                  child: Column(
+                                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                                    children: [
+                                                      Text(
+                                                        file.name,
+                                                        maxLines: 1,
+                                                        overflow: TextOverflow.ellipsis,
+                                                        style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w500),
+                                                      ),
+                                                      const SizedBox(height: 4),
+                                                      Row(
+                                                        children: [
+                                                          Container(
+                                                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                                                            decoration: BoxDecoration(
+                                                              color: glass.accentSecondary.withValues(alpha: 0.14),
+                                                              borderRadius: BorderRadius.circular(5),
+                                                            ),
+                                                            child: Text(
+                                                              file.sourceLabel,
+                                                              style: theme.textTheme.labelSmall?.copyWith(
+                                                                color: glass.accentSecondary,
+                                                                fontWeight: FontWeight.w600,
+                                                              ),
+                                                            ),
+                                                          ),
+                                                          const SizedBox(width: 8),
+                                                          Flexible(
+                                                            child: Text(
+                                                              '${formatCompactFileSize(file.size)} · ${formatRelativeFileTime(file.modifiedMs, now)}',
+                                                              maxLines: 1,
+                                                              overflow: TextOverflow.ellipsis,
+                                                              style: theme.textTheme.bodySmall?.copyWith(
+                                                                color: theme.colorScheme.onSurfaceVariant,
+                                                              ),
+                                                            ),
+                                                          ),
+                                                        ],
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
+                                                IconButton(
+                                                  tooltip: '直接发送',
+                                                  icon: Icon(Icons.send_rounded, color: glass.accent, size: 20),
+                                                  onPressed: () => Navigator.of(context).pop([file.path]),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
                                         ),
                                       ),
                                     ),
-                                    const SizedBox(width: 8),
-                                    Text(
-                                      '${formatCompactFileSize(file.size)} · ${formatRelativeFileTime(file.modifiedMs, now)}',
-                                      style: theme.textTheme.bodySmall?.copyWith(
-                                        color: theme.colorScheme.onSurfaceVariant,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                trailing: IconButton(
-                                  tooltip: '直接发送',
-                                  icon: Icon(Icons.send_rounded, color: theme.colorScheme.primary),
-                                  onPressed: () => Navigator.of(context).pop([file.path]),
-                                ),
-                                onTap: () {
-                                  setState(() {
-                                    if (selected) {
-                                      _selectedPaths.remove(file.path);
-                                    } else {
-                                      _selectedPaths.add(file.path);
-                                    }
-                                  });
-                                },
-                              );
-                            },
-                          ),
-          ),
-          if (_selectedPaths.isNotEmpty)
-            Material(
-              elevation: 4,
-              color: theme.colorScheme.surfaceContainerLow,
-              child: SafeArea(
+                                  ),
+                                );
+                              },
+                            ),
+            ),
+            if (_selectedPaths.isNotEmpty)
+              SafeArea(
                 top: false,
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                  child: Row(
-                    children: [
-                      TextButton(
-                        onPressed: () => setState(() => _selectedPaths.clear()),
-                        child: const Text('取消选择'),
-                      ),
-                      const Spacer(),
-                      FilledButton.icon(
-                        onPressed: () => Navigator.of(context).pop(_selectedPaths.toList()),
-                        icon: const Icon(Icons.send_rounded, size: 18),
-                        label: Text('发送已选 (${_selectedPaths.length})'),
-                      ),
-                    ],
+                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
+                  child: LinkSendGlassSurface(
+                    enableBlur: true,
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: glass.accent.withValues(alpha: 0.35)),
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    child: Row(
+                      children: [
+                        TextButton(
+                          onPressed: () => setState(() => _selectedPaths.clear()),
+                          child: const Text('取消选择'),
+                        ),
+                        const Spacer(),
+                        FilledButton.icon(
+                          onPressed: () => Navigator.of(context).pop(_selectedPaths.toList()),
+                          icon: const Icon(Icons.send_rounded, size: 18),
+                          label: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Text('发送已选 ('),
+                              NumberFlowText('${_selectedPaths.length}'),
+                              const Text(')'),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
-            ),
-        ],
+          ],
+        ),
       ),
     );
   }

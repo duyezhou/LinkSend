@@ -9,6 +9,7 @@ import 'package:localsend_app/config/init.dart';
 import 'package:localsend_app/gen/strings.g.dart';
 import 'package:localsend_app/pages/home_page_controller.dart';
 import 'package:localsend_app/pages/tabs/settings_tab.dart';
+import 'package:localsend_app/ui/linksend_motion.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 
 enum HomeTab {
@@ -42,13 +43,35 @@ class SettingsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     Translations.of(context);
+    final glass = LinkSendGlassColors.of(context);
+    final theme = Theme.of(context);
     return Scaffold(
+      extendBodyBehindAppBar: false,
       appBar: AppBar(
-        title: Text(t.settingsTab.title),
+        backgroundColor: glass.glassFillStrong,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        title: Text(
+          t.settingsTab.title,
+          style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+        ),
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(1),
+          child: Container(height: 1, color: glass.borderColor),
+        ),
       ),
-      body: const SafeArea(
-        top: false,
-        child: SettingsTab(),
+      body: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: RadialGradient(
+            center: const Alignment(-0.85, -0.9),
+            radius: 1.4,
+            colors: [glass.ambientGlow, glass.canvas],
+          ),
+        ),
+        child: const SafeArea(
+          top: false,
+          child: SettingsTab(),
+        ),
       ),
     );
   }
@@ -111,24 +134,63 @@ class _HomePageState extends State<HomePage> with Refena {
         }
       },
       child: Scaffold(
-        body: SafeArea(
-          child: Stack(
-            children: [
-              const ChatTab(),
-              if (_dragAndDropIndicator)
-                Container(
-                  width: double.infinity,
-                  color: Theme.of(context).scaffoldBackgroundColor.withValues(alpha: 0.92),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      const Icon(Icons.file_download, size: 96),
-                      const SizedBox(height: 20),
-                      Text(t.sendTab.placeItems, style: Theme.of(context).textTheme.titleLarge),
-                    ],
+        body: DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: RadialGradient(
+              center: const Alignment(-0.9, -0.95),
+              radius: 1.5,
+              colors: [
+                LinkSendGlassColors.of(context).ambientGlow,
+                LinkSendGlassColors.of(context).canvas,
+              ],
+            ),
+          ),
+          child: SafeArea(
+            child: Stack(
+              children: [
+                const ChatTab(),
+                if (_dragAndDropIndicator)
+                  Positioned.fill(
+                    child: Padding(
+                      padding: const EdgeInsets.all(20),
+                      child: LinkSendGlassSurface(
+                        enableBlur: true,
+                        borderRadius: BorderRadius.circular(24),
+                        border: Border.all(
+                          color: LinkSendGlassColors.of(context).accent.withValues(alpha: 0.7),
+                          width: 1.5,
+                        ),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Container(
+                              width: 84,
+                              height: 84,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: LinkSendGlassColors.of(context).accent.withValues(alpha: 0.16),
+                                border: Border.all(
+                                  color: LinkSendGlassColors.of(context).accent.withValues(alpha: 0.45),
+                                ),
+                              ),
+                              child: Icon(
+                                Icons.file_download_rounded,
+                                size: 44,
+                                color: LinkSendGlassColors.of(context).accent,
+                              ),
+                            ),
+                            const SizedBox(height: 18),
+                            Text(
+                              t.sendTab.placeItems,
+                              style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w600),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
                   ),
-                ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

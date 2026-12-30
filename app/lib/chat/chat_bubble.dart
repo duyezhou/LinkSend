@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image/image.dart' as img;
 import 'package:localsend_app/chat/chat_models.dart';
+import 'package:localsend_app/ui/linksend_motion.dart';
 import 'package:localsend_app/util/native/open_file.dart';
 import 'package:localsend_app/util/native/open_folder.dart';
 import 'package:localsend_app/util/ui/snackbar.dart';
@@ -75,7 +76,7 @@ class ChatBubble extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final bgColor = _isSent ? theme.colorScheme.primaryContainer : theme.colorScheme.surfaceContainerHigh;
+    final glass = LinkSendGlassColors.of(context);
     final fgColor = _isSent ? theme.colorScheme.onPrimaryContainer : theme.colorScheme.onSurface;
 
     return Align(
@@ -88,22 +89,40 @@ class ChatBubble extends StatelessWidget {
           onLongPressStart: (details) => _showContextMenu(context, details.globalPosition),
           child: Container(
             margin: const EdgeInsets.symmetric(vertical: 4, horizontal: 12),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
             decoration: BoxDecoration(
-              color: bgColor,
-              borderRadius: BorderRadius.only(
-                topLeft: const Radius.circular(16),
-                topRight: const Radius.circular(16),
-                bottomLeft: Radius.circular(_isSent ? 16 : 4),
-                bottomRight: Radius.circular(_isSent ? 4 : 16),
+              gradient: _isSent
+                  ? LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: glass.sentBubbleGradient,
+                    )
+                  : null,
+              color: _isSent ? null : glass.receivedBubbleColor,
+              border: Border.all(
+                color: _isSent ? glass.sentBubbleBorder : glass.borderColor,
+                width: 1,
               ),
+              borderRadius: BorderRadius.only(
+                topLeft: const Radius.circular(18),
+                topRight: const Radius.circular(18),
+                bottomLeft: Radius.circular(_isSent ? 18 : 5),
+                bottomRight: Radius.circular(_isSent ? 5 : 18),
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: glass.shadowColor.withValues(alpha: 0.16),
+                  blurRadius: 10,
+                  offset: const Offset(0, 3),
+                ),
+              ],
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
                 _buildBody(context, theme, fgColor),
-                const SizedBox(height: 4),
+                const SizedBox(height: 5),
                 _buildFooter(context, theme, fgColor),
               ],
             ),
@@ -702,14 +721,20 @@ class ChatBubble extends StatelessWidget {
             onTap: () => _showImageLightbox(context, path),
             onSecondaryTapUp: (d) => _showContextMenu(context, d.globalPosition),
             onLongPressStart: (d) => _showContextMenu(context, d.globalPosition),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(10),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 280, maxHeight: 280),
-                child: Image.file(
-                  File(path),
-                  fit: BoxFit.cover,
-                  errorBuilder: (_, _, _) => _buildFileBody(context, theme, fgColor),
+            child: Container(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: LinkSendGlassColors.of(context).borderColor),
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(11),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 280, maxHeight: 280),
+                  child: Image.file(
+                    File(path),
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, _, _) => _buildFileBody(context, theme, fgColor),
+                  ),
                 ),
               ),
             ),
@@ -717,11 +742,11 @@ class ChatBubble extends StatelessWidget {
         else
           _buildFileBody(context, theme, fgColor),
         if (message.status == ChatMessageStatus.sending || message.status == ChatMessageStatus.queued) ...[
-          const SizedBox(height: 6),
-          LinearProgressIndicator(value: message.status == ChatMessageStatus.queued ? null : message.progress),
+          const SizedBox(height: 8),
+          LiquidProgressBar(value: message.status == ChatMessageStatus.queued ? null : message.progress),
         ],
         if (canRenderLocal && message.fileName != null) ...[
-          const SizedBox(height: 4),
+          const SizedBox(height: 5),
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -733,15 +758,15 @@ class ChatBubble extends StatelessWidget {
                   style: theme.textTheme.bodySmall?.copyWith(color: fgColor.withValues(alpha: 0.8)),
                 ),
               ),
-              const SizedBox(width: 6),
-              Tooltip(
-                message: '复制图片',
-                child: InkWell(
-                  onTap: () => _copyImageToClipboard(context, path),
-                  child: Icon(Icons.copy_rounded, size: 15, color: fgColor.withValues(alpha: 0.85)),
-                ),
+              const SizedBox(width: 4),
+              MorphCopyButton(
+                tooltip: '复制图片',
+                size: 15,
+                padding: const EdgeInsets.all(2),
+                color: fgColor.withValues(alpha: 0.85),
+                onCopy: () => _copyImageToClipboard(context, path),
               ),
-              const SizedBox(width: 6),
+              const SizedBox(width: 4),
               Tooltip(
                 message: Platform.isWindows || Platform.isMacOS || Platform.isLinux ? '另存为...' : '保存图片',
                 child: InkWell(
@@ -790,14 +815,18 @@ class ChatBubble extends StatelessWidget {
       };
     }
 
+    final glass = LinkSendGlassColors.of(context);
     return InkWell(
       onTap: onTapAction,
-      borderRadius: BorderRadius.circular(10),
+      borderRadius: BorderRadius.circular(12),
       child: Container(
         padding: const EdgeInsets.all(10),
         decoration: BoxDecoration(
-          color: theme.colorScheme.surface.withValues(alpha: 0.65),
-          borderRadius: BorderRadius.circular(10),
+          color: theme.brightness == Brightness.dark
+              ? Colors.black.withValues(alpha: 0.24)
+              : Colors.white.withValues(alpha: 0.65),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: glass.borderColor),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -806,10 +835,20 @@ class ChatBubble extends StatelessWidget {
             Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(
-                  message.type == ChatMessageType.image ? Icons.image_outlined : Icons.insert_drive_file_outlined,
-                  size: 28,
-                  color: theme.colorScheme.primary,
+                Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: glass.accent.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: glass.accent.withValues(alpha: 0.28)),
+                  ),
+                  alignment: Alignment.center,
+                  child: Icon(
+                    message.type == ChatMessageType.image ? Icons.image_outlined : Icons.insert_drive_file_outlined,
+                    size: 22,
+                    color: glass.accent,
+                  ),
                 ),
                 const SizedBox(width: 10),
                 Flexible(
@@ -842,13 +881,18 @@ class ChatBubble extends StatelessWidget {
               ],
             ),
             if (isTransferring) ...[
-              const SizedBox(height: 8),
-              LinearProgressIndicator(value: message.status == ChatMessageStatus.queued ? null : message.progress),
-              const SizedBox(height: 2),
-              Text(
-                message.status == ChatMessageStatus.queued ? '排队中...' : '${(message.progress * 100).toStringAsFixed(0)}%',
-                style: theme.textTheme.labelSmall,
-              ),
+              const SizedBox(height: 10),
+              LiquidProgressBar(value: message.status == ChatMessageStatus.queued ? null : message.progress),
+              const SizedBox(height: 4),
+              message.status == ChatMessageStatus.queued
+                  ? Text('排队中...', style: theme.textTheme.labelSmall)
+                  : NumberFlowText(
+                      '${(message.progress * 100).round()}%',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        fontWeight: FontWeight.w600,
+                        color: glass.accent,
+                      ),
+                    ),
             ],
           ],
         ),
@@ -867,15 +911,18 @@ class ChatBubble extends StatelessWidget {
       children: [
         Text('$hh:$mm', style: theme.textTheme.labelSmall?.copyWith(color: subtle)),
         if (message.type == ChatMessageType.text || message.type == ChatMessageType.link) ...[
-          const SizedBox(width: 6),
-          InkWell(
-            onTap: () async {
+          const SizedBox(width: 4),
+          MorphCopyButton(
+            tooltip: '复制文本',
+            size: 13,
+            padding: const EdgeInsets.all(2),
+            color: subtle,
+            onCopy: () async {
               await Clipboard.setData(ClipboardData(text: message.text ?? message.url ?? ''));
               if (context.mounted) {
                 context.showSnackBar('已复制到剪贴板');
               }
             },
-            child: Icon(Icons.copy_rounded, size: 13, color: subtle),
           ),
         ],
         if (_isSent) ...[

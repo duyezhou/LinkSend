@@ -23,6 +23,7 @@ import 'package:localsend_app/remote/widgets/remote_camera_voice_page.dart';
 import 'package:localsend_app/remote/widgets/remote_file_manager_page.dart';
 import 'package:localsend_app/remote/widgets/remote_session_page.dart';
 import 'package:localsend_app/remote/widgets/remote_terminal_page.dart';
+import 'package:localsend_app/ui/linksend_motion.dart';
 import 'package:localsend_app/util/native/android_native_bridge.dart';
 import 'package:localsend_app/util/native/cross_file_converters.dart';
 import 'package:localsend_app/util/native/platform_check.dart';
@@ -457,6 +458,7 @@ class _ChatConversationViewState extends State<ChatConversationView> with Refena
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final glass = LinkSendGlassColors.of(context);
     final chatState = context.watch(chatProvider);
     final onlineDevice = context.watch(nearbyDevicesProvider.select((s) => _findOnlineDevice(s.devices)));
     final normFp = widget.peerFingerprint.toUpperCase();
@@ -486,116 +488,143 @@ class _ChatConversationViewState extends State<ChatConversationView> with Refena
       onDropPayload: _handleDroppedPayload,
       child: Column(
         children: [
-          // Header with one-click Remote Control button & Pairing Status
-          Material(
-            color: theme.colorScheme.surfaceContainerLow,
-            elevation: 0.5,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              child: Row(
-                children: [
-                  if (widget.showBackButton)
-                    IconButton(
-                      icon: const Icon(Icons.arrow_back),
-                      onPressed: () => Navigator.of(context).pop(),
-                    ),
-                  Stack(
-                    children: [
-                      CircleAvatar(
-                        backgroundColor: theme.colorScheme.primaryContainer,
-                        child: Icon(
-                          Icons.devices_rounded,
-                          color: theme.colorScheme.onPrimaryContainer,
+          // Frosted Glass Header with one-click Remote Control button & Pairing Status
+          LinkSendGlassSurface(
+            enableBlur: true,
+            borderRadius: BorderRadius.zero,
+            border: Border(bottom: BorderSide(color: glass.borderColor, width: 1)),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            child: Row(
+              children: [
+                if (widget.showBackButton)
+                  IconButton(
+                    icon: const Icon(Icons.arrow_back_rounded),
+                    onPressed: () => Navigator.of(context).pop(),
+                  ),
+                Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: theme.colorScheme.primaryContainer,
+                        border: Border.all(
+                          color: onlineDevice != null ? glass.accent.withValues(alpha: 0.45) : glass.borderColor,
                         ),
                       ),
-                      Positioned(
-                        right: 0,
-                        bottom: 0,
-                        child: Container(
-                          width: 11,
-                          height: 11,
-                          decoration: BoxDecoration(
-                            color: onlineDevice != null ? Colors.green : Colors.grey,
-                            shape: BoxShape.circle,
-                            border: Border.all(color: theme.colorScheme.surface, width: 2),
+                      alignment: Alignment.center,
+                      child: Icon(
+                        Icons.devices_rounded,
+                        size: 20,
+                        color: theme.colorScheme.onPrimaryContainer,
+                      ),
+                    ),
+                    Positioned(
+                      right: -1,
+                      bottom: -1,
+                      child: OnlineStatusDot(
+                        online: onlineDevice != null,
+                        size: 11,
+                        borderColor: glass.glassFillStrong,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              alias,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+                            ),
                           ),
-                        ),
+                          if (peer?.favorite == true)
+                            const Padding(
+                              padding: EdgeInsets.only(left: 4),
+                              child: Icon(Icons.star_rounded, size: 17, color: Colors.amber),
+                            ),
+                        ],
+                      ),
+                      Text(
+                        subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
                       ),
                     ],
                   ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Flexible(
-                              child: Text(
-                                alias,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
-                              ),
-                            ),
-                            if (peer?.favorite == true)
-                              const Padding(
-                                padding: EdgeInsets.only(left: 4),
-                                child: Icon(Icons.star_rounded, size: 17, color: Colors.amber),
-                              ),
-                          ],
-                        ),
-                        Text(
-                          subtitle,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-                        ),
-                      ],
+                ),
+                const SizedBox(width: 6),
+                if (Platform.isAndroid) ...[
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    tooltip: _photoSyncActive
+                        ? '关闭随拍随传（剩余 ${_remainingPhotoSyncMinutes()} 分钟）'
+                        : '随拍随传（15 分钟自动关闭）',
+                    icon: Icon(
+                      _photoSyncActive ? Icons.camera_alt_rounded : Icons.camera_alt_outlined,
+                      color: _photoSyncActive ? glass.accent : null,
                     ),
-                  ),
-                  const SizedBox(width: 6),
-                  if (Platform.isAndroid) ...[
-                    IconButton(
-                      visualDensity: VisualDensity.compact,
-                      tooltip: _photoSyncActive
-                          ? '关闭随拍随传（剩余 ${_remainingPhotoSyncMinutes()} 分钟）'
-                          : '随拍随传（15 分钟自动关闭）',
-                      icon: Icon(
-                        _photoSyncActive ? Icons.camera_alt_rounded : Icons.camera_alt_outlined,
-                        color: _photoSyncActive ? theme.colorScheme.primary : null,
-                      ),
-                      style: _photoSyncActive
-                          ? IconButton.styleFrom(backgroundColor: theme.colorScheme.primaryContainer)
-                          : null,
-                      onPressed: isReachable || _photoSyncActive ? () => unawaited(_togglePhotoSync()) : null,
-                    ),
-                    const SizedBox(width: 2),
-                  ],
-                  // Prominent Remote Control Button inside the Chat Box
-                  FilledButton.tonalIcon(
-                    onPressed: (_launchingRemote || !isReachable) ? null : () => _launchRemoteTool(RemoteToolType.desktop),
-                    icon: _launchingRemote
-                        ? const SizedBox(
-                            width: 15,
-                            height: 15,
-                            child: CircularProgressIndicator(strokeWidth: 2),
+                    style: _photoSyncActive
+                        ? IconButton.styleFrom(
+                            backgroundColor: glass.accent.withValues(alpha: 0.18),
+                            side: BorderSide(color: glass.accent.withValues(alpha: 0.5)),
                           )
-                        : const Icon(Icons.desktop_windows_rounded, size: 18),
+                        : null,
+                    onPressed: isReachable || _photoSyncActive ? () => unawaited(_togglePhotoSync()) : null,
+                  ),
+                  const SizedBox(width: 4),
+                ],
+                // Prominent Remote Control Glass Pill Button
+                TactilePress(
+                  enabled: !_launchingRemote && isReachable,
+                  scale: 0.95,
+                  child: FilledButton.tonalIcon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: glass.accent.withValues(alpha: isReachable ? 0.18 : 0.08),
+                      foregroundColor: isReachable ? glass.accent : theme.colorScheme.onSurfaceVariant,
+                      side: BorderSide(
+                        color: isReachable ? glass.accent.withValues(alpha: 0.45) : glass.borderColor,
+                      ),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    ),
+                    onPressed: (_launchingRemote || !isReachable) ? null : () => _launchRemoteTool(RemoteToolType.desktop),
+                    icon: AnimatedSwitcher(
+                      duration: LinkSendMotion.fast,
+                      child: _launchingRemote
+                          ? SizedBox(
+                              key: const ValueKey('remote_loading'),
+                              width: 15,
+                              height: 15,
+                              child: CircularProgressIndicator(strokeWidth: 2, color: glass.accent),
+                            )
+                          : const Icon(
+                              Icons.desktop_windows_rounded,
+                              key: ValueKey('remote_icon'),
+                              size: 17,
+                            ),
+                    ),
                     label: const Text('远程'),
                   ),
-                  const SizedBox(width: 6),
-                  Tooltip(
-                    message: isPaired ? '已双向配对：互传与远程控制均免确认（点击可取消配对）' : '未配对：首次传输或点击远程时同意一次即可完成双向配对',
-                    child: ActionChip(
-                      visualDensity: VisualDensity.compact,
-                      avatar: Icon(
-                        isPaired ? Icons.verified_user : Icons.shield_outlined,
-                        size: 16,
-                        color: isPaired ? Colors.green : theme.colorScheme.onSurfaceVariant,
-                      ),
-                      label: Text(isPaired ? '已配对' : '未配对'),
-                      onPressed: () async {
+                ),
+                const SizedBox(width: 6),
+                Tooltip(
+                  message: isPaired ? '已双向配对：互传与远程控制均免确认（点击可取消配对）' : '未配对：首次传输或点击远程时同意一次即可完成双向配对',
+                  child: TactilePress(
+                    scale: 0.95,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(999),
+                      onTap: () async {
                         if (isPaired) {
                           final confirm = await showDialog<bool>(
                             context: context,
@@ -615,11 +644,44 @@ class _ChatConversationViewState extends State<ChatConversationView> with Refena
                           await _launchRemoteTool(RemoteToolType.desktop);
                         }
                       },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(999),
+                          color: isPaired
+                              ? glass.onlineEmerald.withValues(alpha: 0.14)
+                              : Colors.transparent,
+                          border: Border.all(
+                            color: isPaired
+                                ? glass.onlineEmerald.withValues(alpha: 0.45)
+                                : glass.borderColor,
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              isPaired ? Icons.verified_user_rounded : Icons.shield_outlined,
+                              size: 15,
+                              color: isPaired ? glass.onlineEmerald : theme.colorScheme.onSurfaceVariant,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              isPaired ? '已配对' : '未配对',
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                fontWeight: FontWeight.w600,
+                                color: isPaired ? glass.onlineEmerald : theme.colorScheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
                   ),
-                  PopupMenuButton<String>(
-                    tooltip: '远程工具与对话选项',
-                    onSelected: (value) async {
+                ),
+                PopupMenuButton<String>(
+                  tooltip: '远程工具与对话选项',
+                  onSelected: (value) async {
                       switch (value) {
                         case 'remote_desktop':
                           await _launchRemoteTool(RemoteToolType.desktop);
@@ -711,8 +773,7 @@ class _ChatConversationViewState extends State<ChatConversationView> with Refena
                       ),
                     ],
                   ),
-                ],
-              ),
+              ],
             ),
           ),
 
@@ -722,24 +783,37 @@ class _ChatConversationViewState extends State<ChatConversationView> with Refena
                 ? Center(
                     child: Padding(
                       padding: const EdgeInsets.all(24),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(Icons.chat_bubble_outline_rounded, size: 56, color: theme.colorScheme.outline),
-                          const SizedBox(height: 12),
-                          Text(
-                            '开始与 $alias 对话或远程协助',
-                            style: theme.textTheme.titleMedium,
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            checkPlatformIsDesktop()
-                                ? '直接将文件、文件夹、图片、文字或链接拖入发送，或点击右上角「远程」一键控制对方设备（仅需首次同意）'
-                                : '发送文字、链接、图片或点击右上角「远程」控制对方设备，首次同意即双向配对',
-                            textAlign: TextAlign.center,
-                            style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-                          ),
-                        ],
+                      child: LinkSendGlassSurface(
+                        borderRadius: BorderRadius.circular(22),
+                        padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 24),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              width: 58,
+                              height: 58,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: glass.accent.withValues(alpha: 0.14),
+                                border: Border.all(color: glass.accent.withValues(alpha: 0.30)),
+                              ),
+                              child: Icon(Icons.chat_bubble_outline_rounded, size: 28, color: glass.accent),
+                            ),
+                            const SizedBox(height: 14),
+                            Text(
+                              '开始与 $alias 对话或远程协助',
+                              style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              checkPlatformIsDesktop()
+                                  ? '直接将文件、文件夹、图片、文字或链接拖入发送，或点击右上角「远程」一键控制对方设备（仅需首次同意）'
+                                  : '发送文字、链接、图片或点击右上角「远程」控制对方设备，首次同意即双向配对',
+                              textAlign: TextAlign.center,
+                              style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   )
@@ -749,7 +823,7 @@ class _ChatConversationViewState extends State<ChatConversationView> with Refena
                       controller: _scrollController,
                       reverse: true,
                       shrinkWrap: messages.length <= 8,
-                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      padding: const EdgeInsets.symmetric(vertical: 12),
                       itemCount: messages.length,
                       itemBuilder: (context, index) {
                         final msg = messages[messages.length - 1 - index];
@@ -768,36 +842,47 @@ class _ChatConversationViewState extends State<ChatConversationView> with Refena
                   ),
           ),
 
-          // Composer Bar
-          Material(
-            color: theme.colorScheme.surfaceContainerLow,
-            elevation: 2,
-            child: SafeArea(
-              top: false,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          // Floating Liquid Glass Composer Bar
+          SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(10, 4, 10, 10),
+              child: LinkSendGlassSurface(
+                enableBlur: true,
+                borderRadius: BorderRadius.circular(26),
+                boxShadow: [
+                  BoxShadow(
+                    color: glass.shadowColor,
+                    blurRadius: 18,
+                    offset: const Offset(0, 6),
+                  ),
+                ],
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
                     IconButton(
+                      visualDensity: VisualDensity.compact,
                       tooltip: '发送图片',
-                      icon: const Icon(Icons.image_outlined),
+                      icon: const Icon(Icons.image_outlined, size: 21),
                       onPressed: _pickAndSendImages,
                     ),
                     IconButton(
+                      visualDensity: VisualDensity.compact,
                       tooltip: '发送文件',
-                      icon: const Icon(Icons.attach_file_rounded),
+                      icon: const Icon(Icons.attach_file_rounded, size: 21),
                       onPressed: _pickAndSendFiles,
                     ),
                     GestureDetector(
                       onLongPress: () => unawaited(_openClipboardHistoryForInput()),
                       child: IconButton(
+                        visualDensity: VisualDensity.compact,
                         tooltip: '粘贴剪贴板（长按查看加密历史）',
-                        icon: const Icon(Icons.content_paste_go_rounded),
+                        icon: const Icon(Icons.content_paste_go_rounded, size: 21),
                         onPressed: _handleSmartPaste,
                       ),
                     ),
-                    const SizedBox(width: 4),
+                    const SizedBox(width: 2),
                     Expanded(
                       child: Focus(
                         onKeyEvent: (node, event) {
@@ -829,21 +914,75 @@ class _ChatConversationViewState extends State<ChatConversationView> with Refena
                                 : '设备离线（若处于跨网段/VPN，仍可点击右上角「远程」直连）',
                             isDense: true,
                             filled: true,
-                            fillColor: theme.colorScheme.surface,
+                            fillColor: theme.brightness == Brightness.dark
+                                ? Colors.white.withValues(alpha: 0.06)
+                                : Colors.black.withValues(alpha: 0.04),
                             contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                             border: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(20),
-                              borderSide: BorderSide.none,
+                              borderSide: BorderSide(color: glass.borderColor),
+                            ),
+                            enabledBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(20),
+                              borderSide: BorderSide(color: glass.borderColor),
+                            ),
+                            focusedBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(20),
+                              borderSide: BorderSide(color: glass.accent.withValues(alpha: 0.7), width: 1.1),
                             ),
                           ),
                         ),
                       ),
                     ),
                     const SizedBox(width: 6),
-                    IconButton.filled(
-                      tooltip: '发送',
-                      icon: const Icon(Icons.send_rounded),
-                      onPressed: onlineDevice != null ? _sendCurrentText : null,
+                    TactilePress(
+                      enabled: onlineDevice != null,
+                      scale: 0.92,
+                      child: Tooltip(
+                        message: '发送',
+                        child: Material(
+                          color: Colors.transparent,
+                          child: InkWell(
+                            customBorder: const CircleBorder(),
+                            onTap: onlineDevice != null ? _sendCurrentText : null,
+                            child: AnimatedContainer(
+                              duration: LinkSendMotion.fast,
+                              width: 40,
+                              height: 40,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                gradient: onlineDevice != null
+                                    ? LinearGradient(
+                                        begin: Alignment.topLeft,
+                                        end: Alignment.bottomRight,
+                                        colors: [glass.accent, glass.accentSecondary],
+                                      )
+                                    : null,
+                                color: onlineDevice != null
+                                    ? null
+                                    : theme.colorScheme.surfaceContainerHighest,
+                                boxShadow: onlineDevice != null
+                                    ? [
+                                        BoxShadow(
+                                          color: glass.accent.withValues(alpha: 0.40),
+                                          blurRadius: 10,
+                                          offset: const Offset(0, 2),
+                                        ),
+                                      ]
+                                    : null,
+                              ),
+                              alignment: Alignment.center,
+                              child: Icon(
+                                Icons.send_rounded,
+                                size: 19,
+                                color: onlineDevice != null
+                                    ? const Color(0xFF042F2E)
+                                    : theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.5),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
                     ),
                   ],
                 ),
@@ -866,11 +1005,21 @@ class ChatConversationPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final glass = LinkSendGlassColors.of(context);
     return Scaffold(
-      body: SafeArea(
-        child: ChatConversationView(
-          peerFingerprint: peerFingerprint,
-          showBackButton: true,
+      body: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: RadialGradient(
+            center: const Alignment(0.85, -0.95),
+            radius: 1.5,
+            colors: [glass.ambientGlow, glass.canvas],
+          ),
+        ),
+        child: SafeArea(
+          child: ChatConversationView(
+            peerFingerprint: peerFingerprint,
+            showBackButton: true,
+          ),
         ),
       ),
     );
