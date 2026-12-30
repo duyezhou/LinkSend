@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -7,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:localsend_app/remote/remote_client.dart';
 import 'package:localsend_app/remote/remote_models.dart';
 import 'package:localsend_app/remote/remote_provider.dart';
+import 'package:localsend_app/remote/remote_viewport.dart';
 import 'package:localsend_app/remote/widgets/remote_camera_voice_page.dart';
 import 'package:localsend_app/remote/widgets/remote_file_manager_page.dart';
 import 'package:localsend_app/remote/widgets/remote_terminal_page.dart';
@@ -32,6 +34,9 @@ class RemoteSessionPage extends StatefulWidget {
 
 class _RemoteSessionPageState extends State<RemoteSessionPage> with Refena {
   final FocusNode _canvasFocusNode = FocusNode();
+  final RemoteViewportController _viewport = RemoteViewportController();
+  Size _lastStageSize = Size.zero;
+  Rect _lastContentRect = Rect.zero;
   Offset _toolbarOffset = const Offset(0, 12);
   bool _toolbarPositioned = false;
   bool _toolbarCollapsed = false;
@@ -44,6 +49,65 @@ class _RemoteSessionPageState extends State<RemoteSessionPage> with Refena {
 
   Offset? _gestureStartNorm;
   DateTime? _gestureStartTime;
+  final Map<int, Offset> _touchPointers = {};
+  bool _multiTouchInGesture = false;
+  bool _panningZoomedCanvas = false;
+  Offset? _singleTouchStartLocal;
+  Offset? _singleTouchLastLocal;
+  double _lastPinchDist = 0.0;
+  Offset _lastPinchMid = Offset.zero;
+  Timer? _zoomBoostTimer;
+
+  void _scheduleZoomQualitySync(RemoteClientSession session) {
+    _zoomBoostTimer?.cancel();
+    _zoomBoostTimer = Timer(const Duration(milliseconds: 180), () {
+      if (!mounted) return;
+      if (_viewport.scale >= 1.35 && !session.isZoomBoostActive) {
+        session.setZoomBoost(true);
+      } else if (_viewport.scale <= 1.15 && session.isZoomBoostActive) {
+        session.setZoomBoost(false);
+      }
+    });
+  }
+
+  RemoteDisplayInfo? _resolveActiveDisplay(RemoteClientSession session) {
+    if (session.displays.isEmpty) return null;
+    for (final d in session.displays) {
+      if (d.index == session.currentDisplayIndex) return d;
+    }
+    return session.displays.first;
+  }
+
+  void _stepZoom(RemoteClientSession session, double factor) {
+    if (_lastStageSize.isEmpty) return;
+    final focal = _lastStageSize.center(Offset.zero);
+    setState(() {
+      _viewport.zoomAtFocal(
+        targetScale: _viewport.scale * factor,
+        focalPoint: focal,
+        viewportSize: _lastStageSize,
+        contentRect: _lastContentRect,
+      );
+    });
+    _scheduleZoomQualitySync(session);
+  }
+
+  void _resetOrToggleZoom(RemoteClientSession session) {
+    if (_lastStageSize.isEmpty) return;
+    setState(() {
+      if (_viewport.isZoomed) {
+        _viewport.reset();
+      } else {
+        _viewport.zoomAtFocal(
+          targetScale: 2.0,
+          focalPoint: _lastStageSize.center(Offset.zero),
+          viewportSize: _lastStageSize,
+          contentRect: _lastContentRect,
+        );
+      }
+    });
+    _scheduleZoomQualitySync(session);
+  }
 
   @override
   void initState() {
@@ -55,6 +119,7 @@ class _RemoteSessionPageState extends State<RemoteSessionPage> with Refena {
 
   @override
   void dispose() {
+    _zoomBoostTimer?.cancel();
     _canvasFocusNode.dispose();
     _softInputController.dispose();
     if (_isFullScreen && checkPlatformIsDesktop()) {
@@ -196,6 +261,37 @@ class _RemoteSessionPageState extends State<RemoteSessionPage> with Refena {
                             top: _toolbarOffset.dy.clamp(6.0, (constraints.maxHeight - 52).clamp(6.0, 9999.0)),
                             child: _buildFloatingToolbar(context, session, constraints),
                           ),
+                          if (_toolbarCollapsed && _viewport.isZoomed)
+                            Positioned(
+                              right: 12,
+                              bottom: _trackpadMode ? 62 : 12,
+                              child: Material(
+                                color: const Color(0xD91E293B),
+                                borderRadius: BorderRadius.circular(18),
+                                elevation: 4,
+                                child: InkWell(
+                                  borderRadius: BorderRadius.circular(18),
+                                  onTap: () {
+                                    setState(() => _viewport.reset());
+                                    _scheduleZoomQualitySync(session);
+                                  },
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        const Icon(Icons.zoom_out_map_rounded, color: Colors.lightBlueAccent, size: 14),
+                                        const SizedBox(width: 4),
+                                        Text(
+                                          '${_viewport.scale.toStringAsFixed(1)}x · 复位',
+                                          style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w600),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
                           if (_showSoftKeyboardBar)
                             Positioned(
                               left: 12,
@@ -366,8 +462,20 @@ class _RemoteSessionPageState extends State<RemoteSessionPage> with Refena {
       RemoteViewMode.stretch => BoxFit.fill,
     };
 
+    final activeDisplay = _resolveActiveDisplay(session);
+
     Widget imageCanvas = LayoutBuilder(
       builder: (context, box) {
+        final contentRect = RemoteViewportController.computeContentRect(
+          viewportSize: box.biggest,
+          contentWidth: activeDisplay?.width.toDouble(),
+          contentHeight: activeDisplay?.height.toDouble(),
+          viewMode: session.viewMode,
+        );
+        _viewport.clampPan(box.biggest, contentRect);
+        _lastStageSize = box.biggest;
+        _lastContentRect = contentRect;
+
         final imageWidget = SizedBox(
           width: box.maxWidth,
           height: box.maxHeight,
@@ -375,127 +483,211 @@ class _RemoteSessionPageState extends State<RemoteSessionPage> with Refena {
             frameBytes,
             gaplessPlayback: true,
             fit: boxFit,
-            filterQuality: FilterQuality.medium,
+            filterQuality: _viewport.isZoomed ? FilterQuality.high : FilterQuality.medium,
           ),
         );
 
         if (_trackpadMode) {
-          return Center(
-            child: RemoteTrackpadLayer(
-              session: session,
-              onFocusCanvas: _canvasFocusNode.requestFocus,
-              child: imageWidget,
-            ),
+          return RemoteTrackpadLayer(
+            session: session,
+            viewport: _viewport,
+            contentRect: contentRect,
+            onViewportChanged: () {
+              setState(() {});
+              _scheduleZoomQualitySync(session);
+            },
+            onFocusCanvas: _canvasFocusNode.requestFocus,
+            child: imageWidget,
           );
         }
 
-        return Center(
-          child: Listener(
-            onPointerSignal: (signal) {
-              if (signal is PointerScrollEvent && session.canControl) {
-                final norm = _toNormalized(signal.localPosition, box.biggest);
-                session.sendMouse(
-                  action: 'scroll',
-                  x: norm.dx,
-                  y: norm.dy,
-                  deltaX: signal.scrollDelta.dx,
-                  deltaY: -signal.scrollDelta.dy,
-                );
-              }
-            },
-            onPointerHover: (hover) {
-              if ((checkPlatformIsDesktop() || hover.kind == PointerDeviceKind.mouse) && session.canControl) {
-                final norm = _toNormalized(hover.localPosition, box.biggest);
-                session.sendMouse(action: 'move', x: norm.dx, y: norm.dy);
-              }
-            },
-            onPointerDown: (down) {
-              _canvasFocusNode.requestFocus();
+        void seedPinchFromTouchPointers() {
+          if (_touchPointers.length < 2) return;
+          final pts = _touchPointers.values.toList(growable: false);
+          final d = pts[0] - pts[1];
+          _lastPinchDist = math.sqrt(d.dx * d.dx + d.dy * d.dy);
+          _lastPinchMid = Offset((pts[0].dx + pts[1].dx) / 2.0, (pts[0].dy + pts[1].dy) / 2.0);
+        }
+
+        return Listener(
+          behavior: HitTestBehavior.opaque,
+          onPointerSignal: (signal) {
+            if (signal is PointerScrollEvent && session.canControl) {
+              final norm = _viewport.screenToNormalized(signal.localPosition, contentRect);
+              session.sendMouse(
+                action: 'scroll',
+                x: norm.dx,
+                y: norm.dy,
+                deltaX: signal.scrollDelta.dx,
+                deltaY: -signal.scrollDelta.dy,
+              );
+            }
+          },
+          onPointerHover: (hover) {
+            if ((checkPlatformIsDesktop() || hover.kind == PointerDeviceKind.mouse) && session.canControl) {
+              final norm = _viewport.screenToNormalized(hover.localPosition, contentRect);
+              session.sendMouse(action: 'move', x: norm.dx, y: norm.dy);
+            }
+          },
+          onPointerDown: (down) {
+            _canvasFocusNode.requestFocus();
+            if (down.kind == PointerDeviceKind.mouse) {
               if (!session.canControl) return;
-              final norm = _toNormalized(down.localPosition, box.biggest);
-              if (down.kind == PointerDeviceKind.mouse) {
-                _activeMouseButton = down.buttons == kSecondaryMouseButton
-                    ? 'right'
-                    : (down.buttons == kMiddleMouseButton ? 'middle' : 'left');
-                session.sendMouse(action: 'down', x: norm.dx, y: norm.dy, button: _activeMouseButton);
-              } else {
-                _gestureStartNorm = norm;
-                _gestureStartTime = DateTime.now();
-              }
-            },
-            onPointerMove: (move) {
+              final norm = _viewport.screenToNormalized(down.localPosition, contentRect);
+              _activeMouseButton = down.buttons == kSecondaryMouseButton
+                  ? 'right'
+                  : (down.buttons == kMiddleMouseButton ? 'middle' : 'left');
+              session.sendMouse(action: 'down', x: norm.dx, y: norm.dy, button: _activeMouseButton);
+              return;
+            }
+            _touchPointers[down.pointer] = down.localPosition;
+            if (_touchPointers.length == 1) {
+              _multiTouchInGesture = false;
+              _panningZoomedCanvas = false;
+              _singleTouchStartLocal = down.localPosition;
+              _singleTouchLastLocal = down.localPosition;
+              _gestureStartNorm = _viewport.screenToNormalized(down.localPosition, contentRect);
+              _gestureStartTime = DateTime.now();
+            } else {
+              _multiTouchInGesture = true;
+              _gestureStartNorm = null;
+              _panningZoomedCanvas = false;
+              seedPinchFromTouchPointers();
+            }
+          },
+          onPointerMove: (move) {
+            if (move.kind == PointerDeviceKind.mouse) {
               if (!session.canControl) return;
-              final norm = _toNormalized(move.localPosition, box.biggest);
-              if (move.kind == PointerDeviceKind.mouse) {
-                session.sendMouse(action: 'drag', x: norm.dx, y: norm.dy, button: _activeMouseButton);
-              } else if (!_touchDirectGestureMode) {
+              final norm = _viewport.screenToNormalized(move.localPosition, contentRect);
+              session.sendMouse(action: 'drag', x: norm.dx, y: norm.dy, button: _activeMouseButton);
+              return;
+            }
+            _touchPointers[move.pointer] = move.localPosition;
+            if (_touchPointers.length >= 2) {
+              final pts = _touchPointers.values.toList(growable: false);
+              final d = pts[0] - pts[1];
+              final currDist = math.sqrt(d.dx * d.dx + d.dy * d.dy);
+              final currMid = Offset((pts[0].dx + pts[1].dx) / 2.0, (pts[0].dy + pts[1].dy) / 2.0);
+              if (_lastPinchDist > 1.0 && currDist > 1.0) {
+                setState(() {
+                  _viewport.zoomAtFocal(
+                    targetScale: _viewport.scale * (currDist / _lastPinchDist),
+                    focalPoint: currMid,
+                    focalDelta: currMid - _lastPinchMid,
+                    viewportSize: box.biggest,
+                    contentRect: contentRect,
+                  );
+                });
+                _scheduleZoomQualitySync(session);
+              }
+              _lastPinchDist = currDist;
+              _lastPinchMid = currMid;
+              return;
+            }
+            if (_touchPointers.length == 1 && !_multiTouchInGesture) {
+              if (_viewport.isZoomed) {
+                final startLocal = _singleTouchStartLocal;
+                if (startLocal != null && (move.localPosition - startLocal).distance >= 10.0) {
+                  _panningZoomedCanvas = true;
+                }
+                if (_panningZoomedCanvas) {
+                  final delta = move.localPosition - (_singleTouchLastLocal ?? move.localPosition);
+                  setState(() {
+                    _viewport.panBy(delta, box.biggest, contentRect);
+                  });
+                }
+                _singleTouchLastLocal = move.localPosition;
+              } else if (!_touchDirectGestureMode && session.canControl) {
+                final norm = _viewport.screenToNormalized(move.localPosition, contentRect);
                 session.sendMouse(action: 'drag', x: norm.dx, y: norm.dy);
               }
-            },
-            onPointerUp: (up) {
+            }
+          },
+          onPointerUp: (up) {
+            if (up.kind == PointerDeviceKind.mouse) {
               if (!session.canControl) return;
-              final norm = _toNormalized(up.localPosition, box.biggest);
-              if (up.kind == PointerDeviceKind.mouse) {
-                session.sendMouse(action: 'up', x: norm.dx, y: norm.dy, button: _activeMouseButton);
-                _activeMouseButton = 'left';
-              } else if (_gestureStartNorm != null) {
-                final start = _gestureStartNorm!;
-                final elapsedMs = DateTime.now().difference(_gestureStartTime ?? DateTime.now()).inMilliseconds;
-                final dist = (norm - start).distance;
-                if (session.peerPlatform == 'android' && _touchDirectGestureMode) {
-                  if (dist < 0.02) {
-                    session.sendGesture(
-                      gesture: elapsedMs > 500 ? 'longPress' : 'tap',
-                      x1: norm.dx,
-                      y1: norm.dy,
-                      durationMs: elapsedMs > 500 ? 600 : 60,
-                    );
-                  } else {
-                    session.sendGesture(
-                      gesture: 'swipe',
-                      x1: start.dx,
-                      y1: start.dy,
-                      x2: norm.dx,
-                      y2: norm.dy,
-                      durationMs: elapsedMs.clamp(120, 800),
-                    );
-                  }
-                } else {
-                  if (dist < 0.02 && elapsedMs > 550) {
-                    session.sendMouse(action: 'click', x: norm.dx, y: norm.dy, button: 'right');
-                  } else {
-                    session.sendMouse(action: 'click', x: norm.dx, y: norm.dy, button: 'left');
-                  }
-                }
-                _gestureStartNorm = null;
+              final norm = _viewport.screenToNormalized(up.localPosition, contentRect);
+              session.sendMouse(action: 'up', x: norm.dx, y: norm.dy, button: _activeMouseButton);
+              _activeMouseButton = 'left';
+              return;
+            }
+            _touchPointers.remove(up.pointer);
+            if (_touchPointers.isNotEmpty) {
+              if (_touchPointers.length == 2) {
+                seedPinchFromTouchPointers();
               }
-            },
-            child: imageWidget,
+              return;
+            }
+            if (_multiTouchInGesture || _panningZoomedCanvas) {
+              _multiTouchInGesture = false;
+              _panningZoomedCanvas = false;
+              _singleTouchStartLocal = null;
+              _singleTouchLastLocal = null;
+              _gestureStartNorm = null;
+              return;
+            }
+            if (session.canControl && _gestureStartNorm != null) {
+              final norm = _viewport.screenToNormalized(up.localPosition, contentRect);
+              final start = _gestureStartNorm!;
+              final elapsedMs = DateTime.now().difference(_gestureStartTime ?? DateTime.now()).inMilliseconds;
+              final dist = (norm - start).distance;
+              if (session.peerPlatform == 'android' && _touchDirectGestureMode) {
+                if (dist < 0.02) {
+                  session.sendGesture(
+                    gesture: elapsedMs > 500 ? 'longPress' : 'tap',
+                    x1: norm.dx,
+                    y1: norm.dy,
+                    durationMs: elapsedMs > 500 ? 600 : 60,
+                  );
+                } else {
+                  session.sendGesture(
+                    gesture: 'swipe',
+                    x1: start.dx,
+                    y1: start.dy,
+                    x2: norm.dx,
+                    y2: norm.dy,
+                    durationMs: elapsedMs.clamp(120, 800),
+                  );
+                }
+              } else {
+                if (dist < 0.02 && elapsedMs > 550) {
+                  session.sendMouse(action: 'click', x: norm.dx, y: norm.dy, button: 'right');
+                } else {
+                  session.sendMouse(action: 'click', x: norm.dx, y: norm.dy, button: 'left');
+                }
+              }
+            }
+            _gestureStartNorm = null;
+            _singleTouchStartLocal = null;
+            _singleTouchLastLocal = null;
+          },
+          onPointerCancel: (cancel) {
+            if (cancel.kind == PointerDeviceKind.mouse) return;
+            _touchPointers.remove(cancel.pointer);
+            if (_touchPointers.isEmpty) {
+              _multiTouchInGesture = false;
+              _panningZoomedCanvas = false;
+              _singleTouchStartLocal = null;
+              _singleTouchLastLocal = null;
+              _gestureStartNorm = null;
+            }
+          },
+          child: ClipRect(
+            child: Transform(
+              transform: _viewport.matrix,
+              alignment: Alignment.topLeft,
+              child: imageWidget,
+            ),
           ),
         );
       },
     );
-
-    if (session.viewMode == RemoteViewMode.original) {
-      imageCanvas = InteractiveViewer(
-        minScale: 0.5,
-        maxScale: 4.0,
-        child: imageCanvas,
-      );
-    }
 
     return Focus(
       focusNode: _canvasFocusNode,
       autofocus: true,
       onKeyEvent: (_, ev) => _handleKeyEvent(session, ev),
       child: imageCanvas,
-    );
-  }
-
-  Offset _toNormalized(Offset local, Size boxSize) {
-    return Offset(
-      (local.dx / (boxSize.width <= 0 ? 1 : boxSize.width)).clamp(0.0, 1.0),
-      (local.dy / (boxSize.height <= 0 ? 1 : boxSize.height)).clamp(0.0, 1.0),
     );
   }
 
@@ -605,13 +797,56 @@ class _RemoteSessionPageState extends State<RemoteSessionPage> with Refena {
                             context.showSnackBar(_trackpadMode ? '已切换至笔记本触控板模式' : '已切换至直接触控模式');
                           },
                         ),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          padding: btnPad,
+                          constraints: btnConstraints,
+                          icon: Icon(
+                            Icons.zoom_out_rounded,
+                            color: _viewport.isZoomed ? Colors.white : Colors.white38,
+                            size: 18,
+                          ),
+                          tooltip: '缩小画面',
+                          onPressed: _viewport.isZoomed ? () => _stepZoom(session, 1 / 1.4) : null,
+                        ),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(10),
+                          onTap: () => _resetOrToggleZoom(session),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 6),
+                            child: Text(
+                              '${_viewport.scale.toStringAsFixed(1)}x',
+                              style: TextStyle(
+                                color: _viewport.isZoomed ? Colors.lightBlueAccent : Colors.white70,
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          padding: btnPad,
+                          constraints: btnConstraints,
+                          icon: Icon(
+                            Icons.zoom_in_rounded,
+                            color: _viewport.scale < RemoteViewportController.maxScale - 0.01 ? Colors.white : Colors.white38,
+                            size: 18,
+                          ),
+                          tooltip: '放大画面',
+                          onPressed: _viewport.scale < RemoteViewportController.maxScale - 0.01 ? () => _stepZoom(session, 1.4) : null,
+                        ),
                         if (session.displays.length > 1)
                           PopupMenuButton<int>(
                             tooltip: '切换显示器',
                             padding: btnPad,
                             constraints: btnConstraints,
                             icon: const Icon(Icons.monitor_rounded, color: Colors.white, size: 18),
-                            onSelected: session.setDisplay,
+                            onSelected: (index) {
+                              setState(() => _viewport.reset());
+                              _scheduleZoomQualitySync(session);
+                              session.setDisplay(index);
+                            },
                             itemBuilder: (_) => session.displays
                                 .map(
                                   (d) => CheckedPopupMenuItem<int>(
@@ -626,14 +861,22 @@ class _RemoteSessionPageState extends State<RemoteSessionPage> with Refena {
                           tooltip: '画质与流畅度',
                           padding: btnPad,
                           constraints: btnConstraints,
-                          icon: const Icon(Icons.hd_outlined, color: Colors.white, size: 18),
+                          icon: Icon(
+                            Icons.hd_outlined,
+                            color: session.effectiveQuality == RemoteQualityPreset.original ? const Color(0xFF38BDF8) : Colors.white,
+                            size: 18,
+                          ),
                           onSelected: session.setQuality,
                           itemBuilder: (_) => RemoteQualityPreset.values
                               .map(
                                 (q) => CheckedPopupMenuItem<RemoteQualityPreset>(
                                   value: q,
                                   checked: q == session.quality,
-                                  child: Text('${q.label} (${q.fps} FPS)'),
+                                  child: Text(
+                                    q == RemoteQualityPreset.original
+                                        ? '${q.label} (原生不降分辨率 · ${q.fps} FPS)'
+                                        : '${q.label} (${q.maxWidth}px · ${q.fps} FPS)',
+                                  ),
                                 ),
                               )
                               .toList(),
@@ -643,7 +886,11 @@ class _RemoteSessionPageState extends State<RemoteSessionPage> with Refena {
                           padding: btnPad,
                           constraints: btnConstraints,
                           icon: const Icon(Icons.aspect_ratio_rounded, color: Colors.white, size: 18),
-                          onSelected: session.setViewMode,
+                          onSelected: (mode) {
+                            setState(() => _viewport.reset());
+                            _scheduleZoomQualitySync(session);
+                            session.setViewMode(mode);
+                          },
                           itemBuilder: (_) => RemoteViewMode.values
                               .map(
                                 (m) => CheckedPopupMenuItem<RemoteViewMode>(

@@ -622,7 +622,7 @@ class _HostWsSessionHandler {
   bool _closed = false;
   bool _desktopStreaming = false;
   int _displayIndex = 0;
-  RemoteQualityPreset _quality = RemoteQualityPreset.balanced;
+  RemoteQualityPreset _quality = RemoteQualityPreset.original;
   bool _forceKeyframe = true;
 
   bool _cameraStreaming = false;

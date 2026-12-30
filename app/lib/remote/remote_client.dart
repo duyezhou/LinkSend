@@ -285,8 +285,12 @@ class RemoteClientSession extends ChangeNotifier {
   Uint8List? latestFrame;
   List<RemoteDisplayInfo> displays = const [];
   int currentDisplayIndex = 0;
-  RemoteQualityPreset quality = RemoteQualityPreset.balanced;
+  RemoteQualityPreset quality = RemoteQualityPreset.original;
+  bool _zoomBoostActive = false;
   RemoteViewMode viewMode = RemoteViewMode.fit;
+
+  bool get isZoomBoostActive => _zoomBoostActive;
+  RemoteQualityPreset get effectiveQuality => _zoomBoostActive ? RemoteQualityPreset.original : quality;
 
   int _framesThisSecond = 0;
   int currentFps = 0;
@@ -477,7 +481,7 @@ class RemoteClientSession extends ChangeNotifier {
     _sendJson({
       'type': 'start_desktop',
       'displayIndex': currentDisplayIndex,
-      'quality': quality.name,
+      'quality': effectiveQuality.name,
     });
   }
 
@@ -490,18 +494,35 @@ class RemoteClientSession extends ChangeNotifier {
     _sendJson({
       'type': 'config_desktop',
       'displayIndex': index,
-      'quality': quality.name,
+      'quality': effectiveQuality.name,
     });
     notifyListeners();
   }
 
   void setQuality(RemoteQualityPreset next) {
     quality = next;
+    _zoomBoostActive = false;
     _sendJson({
       'type': 'config_desktop',
       'displayIndex': currentDisplayIndex,
-      'quality': next.name,
+      'quality': effectiveQuality.name,
     });
+    notifyListeners();
+  }
+
+  void setZoomBoost(bool active) {
+    if (active == _zoomBoostActive) {
+      return;
+    }
+    final prevEffective = effectiveQuality;
+    _zoomBoostActive = active;
+    if (effectiveQuality != prevEffective) {
+      _sendJson({
+        'type': 'config_desktop',
+        'displayIndex': currentDisplayIndex,
+        'quality': effectiveQuality.name,
+      });
+    }
     notifyListeners();
   }
 

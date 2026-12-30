@@ -484,8 +484,9 @@ void RemoteHostWin32::HandleMethodCall(
       return;
     }
     const int display_idx = GetIntArg(args, "displayIndex", 0);
-    const int max_width = max(320, GetIntArg(args, "maxWidth", 1366));
-    const int quality = std::clamp(GetIntArg(args, "quality", 66), 25, 95);
+    const int raw_max_width = GetIntArg(args, "maxWidth", 0);
+    const int max_width = (raw_max_width <= 0) ? 0 : max(320, raw_max_width);
+    const int quality = std::clamp(GetIntArg(args, "quality", 90), 25, 95);
     const bool force_keyframe = GetBoolArg(args, "forceKeyframe", false);
 
     const auto monitors = EnumerateMonitors();
@@ -497,7 +498,7 @@ void RemoteHostWin32::HandleMethodCall(
     const int src_h = max<int>(1, mon.rect.bottom - mon.rect.top);
     int dst_w = src_w;
     int dst_h = src_h;
-    if (src_w > max_width) {
+    if (max_width > 0 && src_w > max_width) {
       dst_w = max_width;
       dst_h = max(1, static_cast<int>((static_cast<int64_t>(src_h) * dst_w) / src_w));
     }

@@ -693,13 +693,23 @@ class ChatBubble extends StatelessWidget {
                         targetUrl,
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: (_isSent && theme.brightness == Brightness.dark)
+                              ? const Color(0xFFCCFBF1).withValues(alpha: 0.82)
+                              : theme.colorScheme.onSurfaceVariant,
+                        ),
                       ),
                     ],
                   ),
                 ),
                 const SizedBox(width: 6),
-                Icon(Icons.open_in_new, size: 16, color: theme.colorScheme.onSurfaceVariant),
+                Icon(
+                  Icons.open_in_new,
+                  size: 16,
+                  color: (_isSent && theme.brightness == Brightness.dark)
+                      ? const Color(0xFFCCFBF1).withValues(alpha: 0.82)
+                      : theme.colorScheme.onSurfaceVariant,
+                ),
               ],
             ),
           ),
@@ -864,7 +874,11 @@ class ChatBubble extends StatelessWidget {
                       if (sizeText.isNotEmpty)
                         Text(
                           sizeText,
-                          style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: (_isSent && theme.brightness == Brightness.dark)
+                                ? const Color(0xFFCCFBF1).withValues(alpha: 0.82)
+                                : theme.colorScheme.onSurfaceVariant,
+                          ),
                         ),
                     ],
                   ),
@@ -904,7 +918,9 @@ class ChatBubble extends StatelessWidget {
     final localTime = message.createdAt.toLocal();
     final hh = localTime.hour.toString().padLeft(2, '0');
     final mm = localTime.minute.toString().padLeft(2, '0');
-    final subtle = fgColor.withValues(alpha: 0.65);
+    final subtle = (_isSent && theme.brightness == Brightness.dark)
+        ? const Color(0xFFCCFBF1).withValues(alpha: 0.82)
+        : fgColor.withValues(alpha: 0.72);
 
     return Row(
       mainAxisSize: MainAxisSize.min,

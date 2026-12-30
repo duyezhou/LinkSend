@@ -479,33 +479,41 @@ class _RecentDownloadsSheetState extends State<_RecentDownloadsSheet> with Widge
                                 ),
                               ),
                             )
-                          : ListView.builder(
-                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                          : ListView.separated(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
                               itemCount: visibleFiles.length,
+                              separatorBuilder: (_, _) => Divider(
+                                height: 1,
+                                indent: 12,
+                                endIndent: 12,
+                                color: glass.borderColor,
+                              ),
                               itemBuilder: (context, index) {
                                 final file = visibleFiles[index];
                                 final selected = _selectedPaths.contains(file.path);
                                 return Padding(
-                                  padding: const EdgeInsets.symmetric(vertical: 3.5),
+                                  padding: const EdgeInsets.symmetric(vertical: 2),
                                   child: TactilePress(
-                                    scale: 0.985,
+                                    scale: 0.99,
                                     child: AnimatedContainer(
-                                      duration: LinkSendMotion.fast,
+                                      duration: LinkSendMotion.effectiveDuration(context, LinkSendMotion.fast),
                                       curve: LinkSendMotion.snappy,
                                       decoration: BoxDecoration(
-                                        borderRadius: BorderRadius.circular(14),
+                                        borderRadius: BorderRadius.circular(12),
                                         color: selected
                                             ? glass.accent.withValues(alpha: theme.brightness == Brightness.dark ? 0.16 : 0.12)
-                                            : glass.glassFillStrong,
-                                        border: Border.all(
-                                          color: selected ? glass.accent.withValues(alpha: 0.60) : glass.borderColor,
-                                          width: 1,
-                                        ),
+                                            : Colors.transparent,
+                                        border: selected
+                                            ? Border.all(
+                                                color: glass.accent.withValues(alpha: 0.55),
+                                                width: 1,
+                                              )
+                                            : null,
                                       ),
                                       child: Material(
                                         color: Colors.transparent,
                                         child: InkWell(
-                                          borderRadius: BorderRadius.circular(14),
+                                          borderRadius: BorderRadius.circular(12),
                                           onTap: () {
                                             setState(() {
                                               if (selected) {
@@ -527,15 +535,15 @@ class _RecentDownloadsSheetState extends State<_RecentDownloadsSheet> with Widge
                                                         ? glass.accent
                                                         : glass.accent.withValues(alpha: 0.12),
                                                     borderRadius: BorderRadius.circular(10),
-                                                    border: Border.all(
-                                                      color: selected
-                                                          ? glass.accent
-                                                          : glass.accent.withValues(alpha: 0.25),
-                                                    ),
+                                                    border: selected
+                                                        ? null
+                                                        : Border.all(
+                                                            color: glass.accent.withValues(alpha: 0.25),
+                                                          ),
                                                   ),
                                                   child: Icon(
                                                     selected ? Icons.check_rounded : _iconForExtension(file.extension),
-                                                    color: selected ? const Color(0xFF042F2E) : glass.accent,
+                                                    color: selected ? theme.colorScheme.onPrimary : glass.accent,
                                                   ),
                                                 ),
                                                 const SizedBox(width: 12),
@@ -552,18 +560,11 @@ class _RecentDownloadsSheetState extends State<_RecentDownloadsSheet> with Widge
                                                       const SizedBox(height: 4),
                                                       Row(
                                                         children: [
-                                                          Container(
-                                                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                                                            decoration: BoxDecoration(
-                                                              color: glass.accentSecondary.withValues(alpha: 0.14),
-                                                              borderRadius: BorderRadius.circular(5),
-                                                            ),
-                                                            child: Text(
-                                                              file.sourceLabel,
-                                                              style: theme.textTheme.labelSmall?.copyWith(
-                                                                color: glass.accentSecondary,
-                                                                fontWeight: FontWeight.w600,
-                                                              ),
+                                                          Text(
+                                                            file.sourceLabel,
+                                                            style: theme.textTheme.labelMedium?.copyWith(
+                                                              color: glass.accentSecondary,
+                                                              fontWeight: FontWeight.w600,
                                                             ),
                                                           ),
                                                           const SizedBox(width: 8),

@@ -15,6 +15,7 @@ import 'package:localsend_app/remote/remote_provider.dart';
 import 'package:localsend_app/remote/widgets/manual_connect_dialog.dart';
 import 'package:localsend_app/remote/widgets/remote_session_page.dart';
 import 'package:localsend_app/ui/linksend_motion.dart';
+import 'package:localsend_app/util/native/platform_check.dart';
 import 'package:localsend_app/util/ui/snackbar.dart';
 import 'package:localsend_isolates/model/device.dart';
 import 'package:refena_flutter/refena_flutter.dart';
@@ -319,12 +320,21 @@ class _ChatTabState extends State<ChatTab> with Refena {
               width: showCollapsedRail ? 64 : expandedSidebarWidth,
               child: showCollapsedRail
                   ? _buildCollapsedPeerRail(context, remoteSessions, items, selectedFp)
-                  : ClipRect(
-                      child: OverflowBox(
-                        alignment: AlignmentDirectional.topStart,
-                        minWidth: expandedSidebarWidth,
-                        maxWidth: expandedSidebarWidth,
-                        child: _buildPeerListPane(context, chatState, remoteSessions, items, groups, true),
+                  : ExcludeSemantics(
+                      excluding: showCollapsedRail,
+                      child: FocusScope(
+                        canRequestFocus: !showCollapsedRail,
+                        child: IgnorePointer(
+                          ignoring: showCollapsedRail,
+                          child: ClipRect(
+                            child: OverflowBox(
+                              alignment: AlignmentDirectional.topStart,
+                              minWidth: expandedSidebarWidth,
+                              maxWidth: expandedSidebarWidth,
+                              child: _buildPeerListPane(context, chatState, remoteSessions, items, groups, true),
+                            ),
+                          ),
+                        ),
                       ),
                     ),
             ),
@@ -367,7 +377,7 @@ class _ChatTabState extends State<ChatTab> with Refena {
             tooltip: '展开对话列表',
             icon: otherUnread > 0
                 ? Badge(
-                    label: NumberFlowText('$otherUnread', style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700)),
+                    label: NumberFlowText('$otherUnread', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
                     child: const Icon(Icons.view_sidebar_outlined),
                   )
                 : const Icon(Icons.view_sidebar_outlined),
@@ -418,7 +428,7 @@ class _ChatTabState extends State<ChatTab> with Refena {
                       fontWeight: FontWeight.bold,
                       fontSize: 15,
                       color: isSelected
-                          ? const Color(0xFF042F2E)
+                          ? theme.colorScheme.onPrimary
                           : (isOnline ? theme.colorScheme.onPrimaryContainer : theme.colorScheme.onSurfaceVariant),
                     ),
                   ),
@@ -445,7 +455,7 @@ class _ChatTabState extends State<ChatTab> with Refena {
                           ),
                           child: NumberFlowText(
                             '$unread',
-                            style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Color(0xFF042F2E)),
+                            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: theme.colorScheme.onPrimary),
                           ),
                         ),
                       ),
@@ -481,7 +491,7 @@ class _ChatTabState extends State<ChatTab> with Refena {
               visualDensity: VisualDensity.compact,
               tooltip: '返回活跃远控会话 (${remoteSessions.length})',
               icon: Badge(
-                label: NumberFlowText('${remoteSessions.length}', style: const TextStyle(fontSize: 10)),
+                label: NumberFlowText('${remoteSessions.length}', style: const TextStyle(fontSize: 11)),
                 child: const Icon(Icons.desktop_windows_rounded, size: 20),
               ),
               onPressed: () {
@@ -531,6 +541,7 @@ class _ChatTabState extends State<ChatTab> with Refena {
     final pendingShare = chatState.pendingSharePayload;
     final hasAnyFav = chatState.peers.values.any((p) => p.favorite);
     final onlineCount = items.where((e) => e.onlineDevice != null).length;
+    final compactHeaderIcons = isSplit || checkPlatformIsDesktop();
 
     return Column(
       children: [
@@ -552,48 +563,74 @@ class _ChatTabState extends State<ChatTab> with Refena {
               ),
               const SizedBox(width: 9),
               Expanded(
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Flexible(
-                      child: Text(
-                        'LinkSend',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: -0.2,
-                        ),
-                      ),
-                    ),
-                    if (onlineCount > 0) ...[
-                      const SizedBox(width: 6),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(999),
-                          color: glass.onlineEmerald.withValues(alpha: 0.15),
-                          border: Border.all(color: glass.onlineEmerald.withValues(alpha: 0.35)),
-                        ),
-                        child: NumberFlowText(
-                          '$onlineCount',
-                          style: TextStyle(
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w700,
-                            color: glass.onlineEmerald,
+                child: isSplit
+                    ? Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            'LinkSend',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: -0.2,
+                              height: 1.1,
+                            ),
                           ),
-                        ),
+                          if (onlineCount > 0)
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                OnlineStatusDot(online: true, size: 7, borderColor: glass.glassFillStrong),
+                                const SizedBox(width: 4),
+                                NumberFlowText(
+                                  '$onlineCount 在线',
+                                  style: theme.textTheme.labelMedium?.copyWith(
+                                    fontWeight: FontWeight.w600,
+                                    color: glass.onlineText,
+                                    height: 1.15,
+                                  ),
+                                ),
+                              ],
+                            ),
+                        ],
+                      )
+                    : Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Flexible(
+                            child: Text(
+                              'LinkSend',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.titleMedium?.copyWith(
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: -0.2,
+                              ),
+                            ),
+                          ),
+                          if (onlineCount > 0) ...[
+                            const SizedBox(width: 8),
+                            OnlineStatusDot(online: true, size: 8, borderColor: glass.glassFillStrong),
+                            const SizedBox(width: 4),
+                            NumberFlowText(
+                              '$onlineCount 在线',
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                fontWeight: FontWeight.w600,
+                                color: glass.onlineText,
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
-                    ],
-                  ],
-                ),
               ),
               if (remoteSessions.isNotEmpty)
                 IconButton(
                   visualDensity: VisualDensity.compact,
                   tooltip: '返回活跃远控会话 (${remoteSessions.length})',
                   icon: Badge(
-                    label: NumberFlowText('${remoteSessions.length}', style: const TextStyle(fontSize: 10)),
+                    label: NumberFlowText('${remoteSessions.length}', style: const TextStyle(fontSize: 11)),
                     child: const Icon(Icons.desktop_windows_rounded, size: 19),
                   ),
                   onPressed: () {
@@ -606,25 +643,25 @@ class _ChatTabState extends State<ChatTab> with Refena {
                   },
                 ),
               IconButton(
-                visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.all(6),
-                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                visualDensity: compactHeaderIcons ? VisualDensity.compact : VisualDensity.standard,
+                padding: compactHeaderIcons ? const EdgeInsets.all(6) : const EdgeInsets.all(8),
+                constraints: compactHeaderIcons ? const BoxConstraints(minWidth: 32, minHeight: 32) : null,
                 tooltip: '局域网临时扫码快传（免装 App）',
                 icon: const Icon(Icons.qr_code_2_rounded, size: 19),
                 onPressed: () => QuickShareDialog.open(context),
               ),
               IconButton(
-                visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.all(6),
-                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                visualDensity: compactHeaderIcons ? VisualDensity.compact : VisualDensity.standard,
+                padding: compactHeaderIcons ? const EdgeInsets.all(6) : const EdgeInsets.all(8),
+                constraints: compactHeaderIcons ? const BoxConstraints(minWidth: 32, minHeight: 32) : null,
                 tooltip: '手动输入 IP / 主机名连接（支持跨网段与 VPN）',
                 icon: const Icon(Icons.add_link_rounded, size: 19),
                 onPressed: () => _openManualConnect(context, isSplit),
               ),
               IconButton(
-                visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.all(6),
-                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                visualDensity: compactHeaderIcons ? VisualDensity.compact : VisualDensity.standard,
+                padding: compactHeaderIcons ? const EdgeInsets.all(6) : const EdgeInsets.all(8),
+                constraints: compactHeaderIcons ? const BoxConstraints(minWidth: 32, minHeight: 32) : null,
                 tooltip: '扫描局域网设备',
                 icon: const Icon(Icons.refresh_rounded, size: 19),
                 onPressed: () {
@@ -632,18 +669,18 @@ class _ChatTabState extends State<ChatTab> with Refena {
                 },
               ),
               IconButton(
-                visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.all(6),
-                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                visualDensity: compactHeaderIcons ? VisualDensity.compact : VisualDensity.standard,
+                padding: compactHeaderIcons ? const EdgeInsets.all(6) : const EdgeInsets.all(8),
+                constraints: compactHeaderIcons ? const BoxConstraints(minWidth: 32, minHeight: 32) : null,
                 tooltip: '设置',
                 icon: const Icon(Icons.settings_outlined, size: 19),
                 onPressed: () => _openSettings(context),
               ),
               if (isSplit && selectedFp != null)
                 IconButton(
-                  visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.all(6),
-                  constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                  visualDensity: compactHeaderIcons ? VisualDensity.compact : VisualDensity.standard,
+                  padding: compactHeaderIcons ? const EdgeInsets.all(6) : const EdgeInsets.all(8),
+                  constraints: compactHeaderIcons ? const BoxConstraints(minWidth: 32, minHeight: 32) : null,
                   tooltip: '收起对话列表',
                   icon: const Icon(Icons.chevron_left_rounded, size: 21),
                   onPressed: () => setState(() => _sidebarExpanded = false),
@@ -653,7 +690,7 @@ class _ChatTabState extends State<ChatTab> with Refena {
         ),
         if (hasAnyFav || groups.isNotEmpty)
           SizedBox(
-            height: 44,
+            height: checkPlatformIsDesktop() ? 44 : 52,
             child: ListView(
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -893,10 +930,10 @@ class _ChatTabState extends State<ChatTab> with Refena {
                                         ),
                                         child: NumberFlowText(
                                           '$unread',
-                                          style: const TextStyle(
-                                            fontSize: 11,
+                                          style: TextStyle(
+                                            fontSize: 12,
                                             fontWeight: FontWeight.w700,
-                                            color: Color(0xFF042F2E),
+                                            color: theme.colorScheme.onPrimary,
                                           ),
                                         ),
                                       ),

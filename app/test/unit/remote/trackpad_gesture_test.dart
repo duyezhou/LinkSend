@@ -171,5 +171,77 @@ void main() {
       expect(dragEnd.first.type, TrackpadActionType.leftUp);
       expect(engine.isDraggingLeft, isFalse);
     });
+
+    test('two-finger pinch emits pinchZoom and suppresses rightClick and scroll', () {
+      final engine = TrackpadGestureEngine(pinchThresholdPx: 20.0);
+      final t0 = DateTime(2026, 12, 30, 12, 0, 0);
+
+      engine.onPointerDown(pointerId: 1, x: 100, y: 200, now: t0);
+      engine.onPointerDown(pointerId: 2, x: 200, y: 200, now: t0.add(const Duration(milliseconds: 10)));
+
+      // Spread fingers apart from distance 100 -> 150 (delta +50 >= 20)
+      final pinchActions = engine.onPointerMove(
+        pointerId: 2,
+        x: 250,
+        y: 200,
+        viewportWidth: 400,
+        viewportHeight: 800,
+        now: t0.add(const Duration(milliseconds: 30)),
+      );
+      expect(pinchActions, hasLength(1));
+      expect(pinchActions.first.type, TrackpadActionType.pinchZoom);
+      expect(pinchActions.first.scaleDelta, closeTo(1.5, 1e-4));
+      expect(pinchActions.first.focalX, closeTo(175.0, 1e-4));
+      expect(pinchActions.first.focalY, closeTo(200.0, 1e-4));
+      expect(engine.isTwoFingerPinching, isTrue);
+
+      // Vertical move while pinching continues pinching instead of scrolling
+      final morePinch = engine.onPointerMove(
+        pointerId: 1,
+        x: 80,
+        y: 240,
+        viewportWidth: 400,
+        viewportHeight: 800,
+        now: t0.add(const Duration(milliseconds: 60)),
+      );
+      expect(morePinch.every((a) => a.type == TrackpadActionType.pinchZoom), isTrue);
+
+      // Lifting both fingers must not trigger rightClick
+      engine.onPointerUp(pointerId: 1, now: t0.add(const Duration(milliseconds: 90)));
+      final up = engine.onPointerUp(pointerId: 2, now: t0.add(const Duration(milliseconds: 100)));
+      expect(up, isEmpty);
+    });
+
+    test('single-finger cursor sensitivity scales down smoothly when zoomed in', () {
+      final engine1x = TrackpadGestureEngine(sensitivity: 1.6, cursorX: 0.5, cursorY: 0.5);
+      final engine4x = TrackpadGestureEngine(sensitivity: 1.6, cursorX: 0.5, cursorY: 0.5);
+      final t0 = DateTime(2026, 12, 30, 12, 0, 0);
+
+      engine1x.onPointerDown(pointerId: 1, x: 100, y: 100, now: t0);
+      engine1x.onPointerMove(
+        pointerId: 1,
+        x: 150,
+        y: 100,
+        viewportWidth: 400,
+        viewportHeight: 800,
+        now: t0.add(const Duration(milliseconds: 20)),
+        zoomScale: 1.0,
+      );
+
+      engine4x.onPointerDown(pointerId: 1, x: 100, y: 100, now: t0);
+      engine4x.onPointerMove(
+        pointerId: 1,
+        x: 150,
+        y: 100,
+        viewportWidth: 400,
+        viewportHeight: 800,
+        now: t0.add(const Duration(milliseconds: 20)),
+        zoomScale: 4.0,
+      );
+
+      final delta1x = engine1x.cursorX - 0.5;
+      final delta4x = engine4x.cursorX - 0.5;
+      expect(delta4x, closeTo(delta1x / 2.0, 1e-6));
+    });
   });
 }

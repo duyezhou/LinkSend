@@ -19,8 +19,9 @@ enum RemoteToolType {
 }
 
 enum RemoteQualityPreset {
-  high(label: '高清', maxWidth: 1920, jpegQuality: 80, fps: 22),
-  balanced(label: '均衡', maxWidth: 1366, jpegQuality: 66, fps: 16),
+  original(label: '原画', maxWidth: 0, jpegQuality: 90, fps: 20),
+  high(label: '高清', maxWidth: 1920, jpegQuality: 82, fps: 22),
+  balanced(label: '均衡', maxWidth: 1366, jpegQuality: 68, fps: 16),
   smooth(label: '流畅', maxWidth: 960, jpegQuality: 50, fps: 12)
   ;
 
@@ -39,7 +40,7 @@ enum RemoteQualityPreset {
   static RemoteQualityPreset fromName(String? name) {
     return RemoteQualityPreset.values.firstWhere(
       (e) => e.name == name,
-      orElse: () => RemoteQualityPreset.balanced,
+      orElse: () => RemoteQualityPreset.original,
     );
   }
 }

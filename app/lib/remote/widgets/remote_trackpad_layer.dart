@@ -1,6 +1,9 @@
+import 'dart:math' as math;
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:localsend_app/remote/remote_client.dart';
+import 'package:localsend_app/remote/remote_viewport.dart';
 
 enum TrackpadActionType {
   move,
@@ -9,6 +12,7 @@ enum TrackpadActionType {
   leftDown,
   leftUp,
   scroll,
+  pinchZoom,
 }
 
 class TrackpadAction {
@@ -16,16 +20,22 @@ class TrackpadAction {
   final double x;
   final double y;
   final double deltaY;
+  final double scaleDelta;
+  final double focalX;
+  final double focalY;
 
   const TrackpadAction({
     required this.type,
     required this.x,
     required this.y,
     this.deltaY = 0.0,
+    this.scaleDelta = 1.0,
+    this.focalX = 0.0,
+    this.focalY = 0.0,
   });
 
   @override
-  String toString() => 'TrackpadAction($type, x=${x.toStringAsFixed(3)}, y=${y.toStringAsFixed(3)}, dy=${deltaY.toStringAsFixed(1)})';
+  String toString() => 'TrackpadAction($type, x=${x.toStringAsFixed(3)}, y=${y.toStringAsFixed(3)}, dy=${deltaY.toStringAsFixed(1)}, scale=${scaleDelta.toStringAsFixed(2)})';
 }
 
 class _ActivePointer {
@@ -50,6 +60,7 @@ class _ActivePointer {
 class TrackpadGestureEngine {
   final double sensitivity;
   final double scrollThresholdPx;
+  final double pinchThresholdPx;
   final double tapMoveThresholdPx;
   final Duration tapMaxDuration;
   final Duration doubleTapWindow;
@@ -62,6 +73,9 @@ class TrackpadGestureEngine {
   DateTime? _gestureStartTime;
   int _maxPointersInGesture = 0;
   bool _twoFingerScrolling = false;
+  bool _twoFingerPinching = false;
+  double _initialPinchDistance = 0.0;
+  double _lastPinchDistance = 0.0;
   double _accumulatedScrollDy = 0.0;
   bool _movedBeyondTap = false;
 
@@ -72,6 +86,7 @@ class TrackpadGestureEngine {
   TrackpadGestureEngine({
     this.sensitivity = 1.6,
     this.scrollThresholdPx = 14.0,
+    this.pinchThresholdPx = 22.0,
     this.tapMoveThresholdPx = 10.0,
     this.tapMaxDuration = const Duration(milliseconds: 260),
     this.doubleTapWindow = const Duration(milliseconds: 320),
@@ -82,6 +97,20 @@ class TrackpadGestureEngine {
 
   bool get isDraggingLeft => _isDraggingLeft;
   bool get isTwoFingerScrolling => _twoFingerScrolling;
+  bool get isTwoFingerPinching => _twoFingerPinching;
+
+  double _currentPinchDistance() {
+    if (_pointers.length < 2) return 0.0;
+    final vals = _pointers.values.toList(growable: false);
+    final dx = vals[0].lastX - vals[1].lastX;
+    final dy = vals[0].lastY - vals[1].lastY;
+    return math.sqrt(dx * dx + dy * dy);
+  }
+
+  Offset _currentPinchMidpoint() {
+    final vals = _pointers.values.toList(growable: false);
+    return Offset((vals[0].lastX + vals[1].lastX) / 2.0, (vals[0].lastY + vals[1].lastY) / 2.0);
+  }
 
   void syncCursor(double normX, double normY) {
     cursorX = normX.clamp(0.0, 1.0);
@@ -111,6 +140,11 @@ class TrackpadGestureEngine {
     if (_pointers.length > _maxPointersInGesture) {
       _maxPointersInGesture = _pointers.length;
     }
+    if (_pointers.length == 2) {
+      final dist = _currentPinchDistance();
+      _initialPinchDistance = dist;
+      _lastPinchDistance = dist;
+    }
     return actions;
   }
 
@@ -121,6 +155,7 @@ class TrackpadGestureEngine {
     required double viewportWidth,
     required double viewportHeight,
     required DateTime now,
+    double zoomScale = 1.0,
   }) {
     final ptr = _pointers[pointerId];
     if (ptr == null) return const [];
@@ -141,6 +176,48 @@ class TrackpadGestureEngine {
     final actions = <TrackpadAction>[];
 
     if (_pointers.length == 2) {
+      final currDist = _currentPinchDistance();
+      final mid = _currentPinchMidpoint();
+
+      if (!_twoFingerScrolling && !_twoFingerPinching) {
+        if (_initialPinchDistance > 0 && (currDist - _initialPinchDistance).abs() >= pinchThresholdPx) {
+          _twoFingerPinching = true;
+          _movedBeyondTap = true;
+          final denom = _lastPinchDistance > 1.0 ? _lastPinchDistance : currDist;
+          final scaleDelta = denom > 0 ? currDist / denom : 1.0;
+          _lastPinchDistance = currDist;
+          actions.add(
+            TrackpadAction(
+              type: TrackpadActionType.pinchZoom,
+              x: cursorX,
+              y: cursorY,
+              scaleDelta: scaleDelta,
+              focalX: mid.dx,
+              focalY: mid.dy,
+            ),
+          );
+          return actions;
+        }
+      }
+
+      if (_twoFingerPinching) {
+        if (_lastPinchDistance > 1.0 && (currDist - _lastPinchDistance).abs() > 0.5) {
+          actions.add(
+            TrackpadAction(
+              type: TrackpadActionType.pinchZoom,
+              x: cursorX,
+              y: cursorY,
+              scaleDelta: currDist / _lastPinchDistance,
+              focalX: mid.dx,
+              focalY: mid.dy,
+            ),
+          );
+          _lastPinchDistance = currDist;
+        }
+        return actions;
+      }
+
+      _lastPinchDistance = currDist;
       // Average incremental Y motion across two active pointers.
       final avgDy = dy / 2.0;
       _accumulatedScrollDy += avgDy;
@@ -189,8 +266,9 @@ class TrackpadGestureEngine {
       }
 
       if (viewportWidth > 0 && viewportHeight > 0 && (dx != 0.0 || dy != 0.0)) {
-        final nextX = (cursorX + (dx / viewportWidth) * sensitivity).clamp(0.0, 1.0);
-        final nextY = (cursorY + (dy / viewportHeight) * sensitivity).clamp(0.0, 1.0);
+        final effectiveSensitivity = sensitivity / math.sqrt(zoomScale.clamp(1.0, 5.0));
+        final nextX = (cursorX + (dx / viewportWidth) * effectiveSensitivity).clamp(0.0, 1.0);
+        final nextY = (cursorY + (dy / viewportHeight) * effectiveSensitivity).clamp(0.0, 1.0);
         if (nextX != cursorX || nextY != cursorY) {
           cursorX = nextX;
           cursorY = nextY;
@@ -243,6 +321,7 @@ class TrackpadGestureEngine {
       );
     } else if (_maxPointersInGesture == 2 &&
         !_twoFingerScrolling &&
+        !_twoFingerPinching &&
         !_movedBeyondTap &&
         elapsed <= tapMaxDuration + const Duration(milliseconds: 80)) {
       _lastSingleTapTime = null;
@@ -282,6 +361,9 @@ class TrackpadGestureEngine {
     _gestureStartTime = null;
     _maxPointersInGesture = 0;
     _twoFingerScrolling = false;
+    _twoFingerPinching = false;
+    _initialPinchDistance = 0.0;
+    _lastPinchDistance = 0.0;
     _accumulatedScrollDy = 0.0;
     _movedBeyondTap = false;
     _armedDoubleTapDrag = false;
@@ -290,11 +372,17 @@ class TrackpadGestureEngine {
 
 class RemoteTrackpadLayer extends StatefulWidget {
   final RemoteClientSession session;
+  final RemoteViewportController viewport;
+  final Rect contentRect;
+  final VoidCallback onViewportChanged;
   final Widget child;
   final VoidCallback onFocusCanvas;
 
   const RemoteTrackpadLayer({
     required this.session,
+    required this.viewport,
+    required this.contentRect,
+    required this.onViewportChanged,
     required this.child,
     required this.onFocusCanvas,
     super.key,
@@ -309,12 +397,33 @@ class _RemoteTrackpadLayerState extends State<RemoteTrackpadLayer> {
   bool _shortcutBarExpanded = true;
   String _activeMouseButton = 'left';
 
-  void _dispatchActions(List<TrackpadAction> actions) {
-    if (!widget.session.canControl || actions.isEmpty) return;
+  void _dispatchActions(List<TrackpadAction> actions, Size viewportSize) {
+    if (actions.isEmpty) return;
+    bool viewportUpdated = false;
     for (final act in actions) {
+      if (act.type == TrackpadActionType.pinchZoom) {
+        widget.viewport.zoomAtFocal(
+          targetScale: widget.viewport.scale * act.scaleDelta,
+          focalPoint: Offset(act.focalX, act.focalY),
+          viewportSize: viewportSize,
+          contentRect: widget.contentRect,
+        );
+        viewportUpdated = true;
+        continue;
+      }
+      if (!widget.session.canControl) continue;
       switch (act.type) {
         case TrackpadActionType.move:
           widget.session.sendMouse(action: 'move', x: act.x, y: act.y);
+          if (widget.viewport.isZoomed) {
+            widget.viewport.ensureNormalizedPointVisible(
+              normX: act.x,
+              normY: act.y,
+              viewportSize: viewportSize,
+              contentRect: widget.contentRect,
+            );
+            viewportUpdated = true;
+          }
         case TrackpadActionType.leftClick:
           widget.session.sendMouse(action: 'click', x: act.x, y: act.y, button: 'left');
         case TrackpadActionType.rightClick:
@@ -325,9 +434,15 @@ class _RemoteTrackpadLayerState extends State<RemoteTrackpadLayer> {
           widget.session.sendMouse(action: 'up', x: act.x, y: act.y, button: 'left');
         case TrackpadActionType.scroll:
           widget.session.sendMouse(action: 'scroll', x: act.x, y: act.y, deltaY: act.deltaY);
+        case TrackpadActionType.pinchZoom:
+          break;
       }
     }
-    setState(() {});
+    if (viewportUpdated) {
+      widget.onViewportChanged();
+    } else {
+      setState(() {});
+    }
   }
 
   void _sendSingleKey(String key) {
@@ -344,11 +459,8 @@ class _RemoteTrackpadLayerState extends State<RemoteTrackpadLayer> {
     widget.session.sendKey(key: 'Control', down: false);
   }
 
-  Offset _normFromLocal(Offset local, Size size) {
-    return Offset(
-      (local.dx / (size.width <= 0 ? 1 : size.width)).clamp(0.0, 1.0),
-      (local.dy / (size.height <= 0 ? 1 : size.height)).clamp(0.0, 1.0),
-    );
+  Offset _normFromLocal(Offset local) {
+    return widget.viewport.screenToNormalized(local, widget.contentRect);
   }
 
   @override
@@ -356,6 +468,11 @@ class _RemoteTrackpadLayerState extends State<RemoteTrackpadLayer> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final size = constraints.biggest;
+        final cursorScreen = widget.viewport.normalizedToScreen(
+          _engine.cursorX,
+          _engine.cursorY,
+          widget.contentRect,
+        );
         return Stack(
           children: [
             Positioned.fill(
@@ -363,7 +480,7 @@ class _RemoteTrackpadLayerState extends State<RemoteTrackpadLayer> {
                 behavior: HitTestBehavior.opaque,
                 onPointerSignal: (signal) {
                   if (signal is PointerScrollEvent && widget.session.canControl) {
-                    final norm = _normFromLocal(signal.localPosition, size);
+                    final norm = _normFromLocal(signal.localPosition);
                     _engine.syncCursor(norm.dx, norm.dy);
                     widget.session.sendMouse(
                       action: 'scroll',
@@ -376,7 +493,7 @@ class _RemoteTrackpadLayerState extends State<RemoteTrackpadLayer> {
                 },
                 onPointerHover: (hover) {
                   if (hover.kind == PointerDeviceKind.mouse && widget.session.canControl) {
-                    final norm = _normFromLocal(hover.localPosition, size);
+                    final norm = _normFromLocal(hover.localPosition);
                     _engine.syncCursor(norm.dx, norm.dy);
                     widget.session.sendMouse(action: 'move', x: norm.dx, y: norm.dy);
                     setState(() {});
@@ -384,9 +501,9 @@ class _RemoteTrackpadLayerState extends State<RemoteTrackpadLayer> {
                 },
                 onPointerDown: (down) {
                   widget.onFocusCanvas();
-                  if (!widget.session.canControl) return;
                   if (down.kind == PointerDeviceKind.mouse) {
-                    final norm = _normFromLocal(down.localPosition, size);
+                    if (!widget.session.canControl) return;
+                    final norm = _normFromLocal(down.localPosition);
                     _engine.syncCursor(norm.dx, norm.dy);
                     _activeMouseButton = down.buttons == kSecondaryMouseButton
                         ? 'right'
@@ -402,12 +519,13 @@ class _RemoteTrackpadLayerState extends State<RemoteTrackpadLayer> {
                       y: down.localPosition.dy,
                       now: DateTime.now(),
                     ),
+                    size,
                   );
                 },
                 onPointerMove: (move) {
-                  if (!widget.session.canControl) return;
                   if (move.kind == PointerDeviceKind.mouse) {
-                    final norm = _normFromLocal(move.localPosition, size);
+                    if (!widget.session.canControl) return;
+                    final norm = _normFromLocal(move.localPosition);
                     _engine.syncCursor(norm.dx, norm.dy);
                     widget.session.sendMouse(action: 'drag', x: norm.dx, y: norm.dy, button: _activeMouseButton);
                     setState(() {});
@@ -421,13 +539,15 @@ class _RemoteTrackpadLayerState extends State<RemoteTrackpadLayer> {
                       viewportWidth: size.width,
                       viewportHeight: size.height,
                       now: DateTime.now(),
+                      zoomScale: widget.viewport.scale,
                     ),
+                    size,
                   );
                 },
                 onPointerUp: (up) {
-                  if (!widget.session.canControl) return;
                   if (up.kind == PointerDeviceKind.mouse) {
-                    final norm = _normFromLocal(up.localPosition, size);
+                    if (!widget.session.canControl) return;
+                    final norm = _normFromLocal(up.localPosition);
                     _engine.syncCursor(norm.dx, norm.dy);
                     widget.session.sendMouse(action: 'up', x: norm.dx, y: norm.dy, button: _activeMouseButton);
                     _activeMouseButton = 'left';
@@ -439,19 +559,26 @@ class _RemoteTrackpadLayerState extends State<RemoteTrackpadLayer> {
                       pointerId: up.pointer,
                       now: DateTime.now(),
                     ),
+                    size,
                   );
                 },
                 onPointerCancel: (cancel) {
                   if (cancel.kind == PointerDeviceKind.mouse) return;
-                  _dispatchActions(_engine.onPointerCancel(pointerId: cancel.pointer));
+                  _dispatchActions(_engine.onPointerCancel(pointerId: cancel.pointer), size);
                 },
-                child: widget.child,
+                child: ClipRect(
+                  child: Transform(
+                    transform: widget.viewport.matrix,
+                    alignment: Alignment.topLeft,
+                    child: widget.child,
+                  ),
+                ),
               ),
             ),
-            // Virtual cursor indicator
+            // Virtual cursor indicator (unscaled overlay)
             Positioned(
-              left: (_engine.cursorX * size.width - 10).clamp(0.0, (size.width - 20).clamp(0.0, double.infinity)),
-              top: (_engine.cursorY * size.height - 10).clamp(0.0, (size.height - 20).clamp(0.0, double.infinity)),
+              left: (cursorScreen.dx - 10).clamp(0.0, (size.width - 20).clamp(0.0, double.infinity)),
+              top: (cursorScreen.dy - 10).clamp(0.0, (size.height - 20).clamp(0.0, double.infinity)),
               child: IgnorePointer(
                 child: Container(
                   width: 20,

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
+import 'package:localsend_app/util/native/platform_check.dart';
 
 /// Shared Bézier curves and durations extracted from the UI motion principles.
 /// All animations are finite and event-driven so Android stays low-power.
@@ -9,12 +10,17 @@ class LinkSendMotion {
   const LinkSendMotion._();
 
   static const Curve snappy = Cubic(0.16, 1.0, 0.3, 1.0);
-  static const Curve springOut = Cubic(0.34, 1.45, 0.64, 1.0);
+  static const Curve springOut = Cubic(0.34, 1.15, 0.64, 1.0);
   static const Curve fluidLayout = Cubic(0.22, 1.0, 0.36, 1.0);
 
   static const Duration fast = Duration(milliseconds: 160);
-  static const Duration medium = Duration(milliseconds: 260);
+  static const Duration medium = Duration(milliseconds: 200);
   static const Duration layout = Duration(milliseconds: 300);
+
+  /// Returns [Duration.zero] when the platform requests reduced motion.
+  static Duration effectiveDuration(BuildContext context, Duration normal) {
+    return MediaQuery.disableAnimationsOf(context) ? Duration.zero : normal;
+  }
 }
 
 /// Theme extension providing Liquid Glass Obsidian (dark) and Frosted Porcelain (light) tokens.
@@ -32,6 +38,7 @@ class LinkSendGlassColors extends ThemeExtension<LinkSendGlassColors> {
   final Color accent;
   final Color accentSecondary;
   final Color onlineEmerald;
+  final Color onlineText;
   final Color shadowColor;
 
   const LinkSendGlassColors({
@@ -47,6 +54,7 @@ class LinkSendGlassColors extends ThemeExtension<LinkSendGlassColors> {
     required this.accent,
     required this.accentSecondary,
     required this.onlineEmerald,
+    required this.onlineText,
     required this.shadowColor,
   });
 
@@ -63,24 +71,42 @@ class LinkSendGlassColors extends ThemeExtension<LinkSendGlassColors> {
     accent: const Color(0xFF2DD4BF),
     accentSecondary: const Color(0xFF38BDF8),
     onlineEmerald: const Color(0xFF10B981),
+    onlineText: const Color(0xFF10B981),
     shadowColor: Colors.black.withValues(alpha: 0.38),
   );
 
   factory LinkSendGlassColors.light() => LinkSendGlassColors(
-    canvas: const Color(0xFFF2F6FA),
-    ambientGlow: const Color(0xFF0D9488).withValues(alpha: 0.10),
+    canvas: const Color(0xFFEFF4F9),
+    ambientGlow: const Color(0xFF0F766E).withValues(alpha: 0.10),
     glassFill: Colors.white.withValues(alpha: 0.80),
     glassFillStrong: Colors.white.withValues(alpha: 0.92),
     borderColor: const Color(0xFFCBD5E1).withValues(alpha: 0.75),
     specularHighlight: Colors.white.withValues(alpha: 0.90),
     sentBubbleGradient: const [Color(0xFFCCFBF1), Color(0xFFD8F3F8)],
-    sentBubbleBorder: const Color(0xFF0D9488).withValues(alpha: 0.28),
+    sentBubbleBorder: const Color(0xFF0F766E).withValues(alpha: 0.28),
     receivedBubbleColor: Colors.white,
-    accent: const Color(0xFF0D9488),
+    accent: const Color(0xFF0F766E),
     accentSecondary: const Color(0xFF0284C7),
     onlineEmerald: const Color(0xFF10B981),
+    onlineText: const Color(0xFF047857),
     shadowColor: const Color(0xFF0F172A).withValues(alpha: 0.08),
   );
+
+  factory LinkSendGlassColors.fromColorScheme(ColorScheme scheme) {
+    final isDark = scheme.brightness == Brightness.dark;
+    final base = isDark ? LinkSendGlassColors.dark() : LinkSendGlassColors.light();
+    final isOled = isDark && scheme.surface == Colors.black;
+    return base.copyWith(
+      canvas: scheme.surface,
+      ambientGlow: scheme.primary.withValues(alpha: isDark ? 0.18 : 0.10),
+      accent: scheme.primary,
+      accentSecondary: scheme.secondary,
+      sentBubbleBorder: scheme.primary.withValues(alpha: isDark ? 0.34 : 0.28),
+      glassFill: isOled ? const Color(0xFF080B10).withValues(alpha: 0.84) : null,
+      glassFillStrong: isOled ? const Color(0xFF05070B).withValues(alpha: 0.94) : null,
+      receivedBubbleColor: isOled ? const Color(0xFF0E131D) : null,
+    );
+  }
 
   static LinkSendGlassColors of(BuildContext context) {
     final theme = Theme.of(context);
@@ -103,6 +129,7 @@ class LinkSendGlassColors extends ThemeExtension<LinkSendGlassColors> {
     Color? accent,
     Color? accentSecondary,
     Color? onlineEmerald,
+    Color? onlineText,
     Color? shadowColor,
   }) {
     return LinkSendGlassColors(
@@ -118,6 +145,7 @@ class LinkSendGlassColors extends ThemeExtension<LinkSendGlassColors> {
       accent: accent ?? this.accent,
       accentSecondary: accentSecondary ?? this.accentSecondary,
       onlineEmerald: onlineEmerald ?? this.onlineEmerald,
+      onlineText: onlineText ?? this.onlineText,
       shadowColor: shadowColor ?? this.shadowColor,
     );
   }
@@ -141,6 +169,7 @@ class LinkSendGlassColors extends ThemeExtension<LinkSendGlassColors> {
       accent: Color.lerp(accent, other.accent, t)!,
       accentSecondary: Color.lerp(accentSecondary, other.accentSecondary, t)!,
       onlineEmerald: Color.lerp(onlineEmerald, other.onlineEmerald, t)!,
+      onlineText: Color.lerp(onlineText, other.onlineText, t)!,
       shadowColor: Color.lerp(shadowColor, other.shadowColor, t)!,
     );
   }
@@ -250,26 +279,62 @@ class TactilePress extends StatefulWidget {
 
 class _TactilePressState extends State<TactilePress> {
   bool _pressed = false;
+  bool _focused = false;
 
   @override
   Widget build(BuildContext context) {
     final active = widget.enabled;
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
+    final duration = disableAnimations
+        ? Duration.zero
+        : (_pressed ? const Duration(milliseconds: 90) : LinkSendMotion.fast);
+
+    Widget interactiveChild = widget.child;
+    if (widget.onTap != null) {
+      final theme = Theme.of(context);
+      interactiveChild = FocusableActionDetector(
+        enabled: active,
+        mouseCursor: active ? SystemMouseCursors.click : SystemMouseCursors.basic,
+        onShowFocusHighlight: (focused) => setState(() => _focused = focused),
+        actions: <Type, Action<Intent>>{
+          ActivateIntent: CallbackAction<ActivateIntent>(
+            onInvoke: (_) {
+              if (active) widget.onTap?.call();
+              return null;
+            },
+          ),
+          ButtonActivateIntent: CallbackAction<ButtonActivateIntent>(
+            onInvoke: (_) {
+              if (active) widget.onTap?.call();
+              return null;
+            },
+          ),
+        },
+        child: DecoratedBox(
+          position: DecorationPosition.foreground,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            border: _focused ? Border.all(color: theme.colorScheme.primary, width: 2) : null,
+          ),
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: active ? widget.onTap : null,
+            child: widget.child,
+          ),
+        ),
+      );
+    }
+
     return Listener(
       behavior: HitTestBehavior.translucent,
       onPointerDown: active ? (_) => setState(() => _pressed = true) : null,
       onPointerUp: active ? (_) => setState(() => _pressed = false) : null,
       onPointerCancel: active ? (_) => setState(() => _pressed = false) : null,
       child: AnimatedScale(
-        scale: (_pressed && active) ? widget.scale : 1.0,
-        duration: _pressed ? const Duration(milliseconds: 90) : LinkSendMotion.fast,
+        scale: (_pressed && active && !disableAnimations) ? widget.scale : 1.0,
+        duration: duration,
         curve: _pressed ? Curves.easeOut : LinkSendMotion.springOut,
-        child: widget.onTap != null
-            ? GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: active ? widget.onTap : null,
-                child: widget.child,
-              )
-            : widget.child,
+        child: interactiveChild,
       ),
     );
   }
@@ -291,17 +356,19 @@ class NumberFlowText extends StatelessWidget {
     final effectiveStyle = (style ?? DefaultTextStyle.of(context).style).copyWith(
       fontFeatures: const [FontFeature.tabularFigures()],
     );
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
+    final duration = LinkSendMotion.effectiveDuration(context, LinkSendMotion.fast);
     final chars = text.split('');
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         for (int i = 0; i < chars.length; i++)
-          _isDigit(chars[i])
+          (_isDigit(chars[i]) && !disableAnimations)
               ? ClipRect(
                   child: AnimatedSwitcher(
-                    duration: LinkSendMotion.fast,
+                    duration: duration,
                     switchInCurve: LinkSendMotion.snappy,
-                    switchOutCurve: Curves.easeIn,
+                    switchOutCurve: Curves.easeOut,
                     transitionBuilder: (child, animation) {
                       final offset = Tween<Offset>(
                         begin: const Offset(0, 0.55),
@@ -335,6 +402,7 @@ class MorphCopyButton extends StatefulWidget {
   final Color? successColor;
   final String tooltip;
   final EdgeInsetsGeometry padding;
+  final double? minTouchTarget;
 
   const MorphCopyButton({
     required this.onCopy,
@@ -343,6 +411,7 @@ class MorphCopyButton extends StatefulWidget {
     this.successColor,
     this.tooltip = '复制',
     this.padding = const EdgeInsets.all(4),
+    this.minTouchTarget,
     super.key,
   });
 
@@ -376,36 +445,51 @@ class _MorphCopyButtonState extends State<MorphCopyButton> {
   Widget build(BuildContext context) {
     final glass = LinkSendGlassColors.of(context);
     final normalColor = widget.color ?? Theme.of(context).colorScheme.onSurfaceVariant;
-    final doneColor = widget.successColor ?? glass.onlineEmerald;
+    final doneColor = widget.successColor ?? glass.onlineText;
+    final duration = LinkSendMotion.effectiveDuration(context, LinkSendMotion.medium);
+    final minTarget = widget.minTouchTarget ?? (checkPlatformIsDesktop() ? 32.0 : 48.0);
+    final semanticLabel = _copied ? '已复制' : widget.tooltip;
 
-    return Tooltip(
-      message: _copied ? '已复制' : widget.tooltip,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(8),
-        onTap: _handleTap,
-        child: Padding(
-          padding: widget.padding,
-          child: AnimatedSwitcher(
-            duration: LinkSendMotion.medium,
-            switchInCurve: LinkSendMotion.springOut,
-            switchOutCurve: Curves.easeIn,
-            transitionBuilder: (child, animation) => FadeTransition(
-              opacity: animation,
-              child: ScaleTransition(scale: animation, child: child),
-            ),
-            child: _copied
-                ? Icon(
-                    Icons.check_rounded,
-                    key: const ValueKey('copied'),
-                    size: widget.size,
-                    color: doneColor,
-                  )
-                : Icon(
-                    Icons.copy_rounded,
-                    key: const ValueKey('copy'),
-                    size: widget.size,
-                    color: normalColor,
+    return Semantics(
+      button: true,
+      liveRegion: true,
+      label: semanticLabel,
+      child: Tooltip(
+        message: semanticLabel,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: _handleTap,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minWidth: minTarget, minHeight: minTarget),
+            child: Center(
+              widthFactor: 1.0,
+              heightFactor: 1.0,
+              child: Padding(
+                padding: widget.padding,
+                child: AnimatedSwitcher(
+                  duration: duration,
+                  switchInCurve: LinkSendMotion.springOut,
+                  switchOutCurve: Curves.easeOut,
+                  transitionBuilder: (child, animation) => FadeTransition(
+                    opacity: animation,
+                    child: ScaleTransition(scale: animation, child: child),
                   ),
+                  child: _copied
+                      ? Icon(
+                          Icons.check_rounded,
+                          key: const ValueKey('copied'),
+                          size: widget.size,
+                          color: doneColor,
+                        )
+                      : Icon(
+                          Icons.copy_rounded,
+                          key: const ValueKey('copy'),
+                          size: widget.size,
+                          color: normalColor,
+                        ),
+                ),
+              ),
+            ),
           ),
         ),
       ),
@@ -413,75 +497,129 @@ class _MorphCopyButtonState extends State<MorphCopyButton> {
   }
 }
 
-/// Animate-UI inspired 46x26 spring pill switch with track glow.
-class SpringSwitch extends StatelessWidget {
+/// Animate-UI inspired 46x26 spring pill switch with track glow, keyboard focus, and >=48dp touch target.
+class SpringSwitch extends StatefulWidget {
   final bool value;
   final ValueChanged<bool>? onChanged;
+  final String? label;
 
   const SpringSwitch({
     required this.value,
     required this.onChanged,
+    this.label,
     super.key,
   });
+
+  @override
+  State<SpringSwitch> createState() => _SpringSwitchState();
+}
+
+class _SpringSwitchState extends State<SpringSwitch> {
+  bool _focused = false;
+
+  void _toggle() {
+    if (widget.onChanged != null) {
+      widget.onChanged!(!widget.value);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final glass = LinkSendGlassColors.of(context);
-    final enabled = onChanged != null;
+    final enabled = widget.onChanged != null;
     final isDark = theme.brightness == Brightness.dark;
+    final duration = LinkSendMotion.effectiveDuration(context, LinkSendMotion.medium);
 
-    final trackColor = value
+    final trackColor = widget.value
         ? glass.accent.withValues(alpha: enabled ? 1.0 : 0.45)
         : (isDark ? Colors.white.withValues(alpha: 0.12) : const Color(0xFFCBD5E1));
 
     return Semantics(
-      toggled: value,
+      toggled: widget.value,
       enabled: enabled,
       button: true,
-      child: GestureDetector(
-        onTap: enabled ? () => onChanged!(!value) : null,
-        behavior: HitTestBehavior.opaque,
-        child: AnimatedContainer(
-          duration: LinkSendMotion.medium,
-          curve: LinkSendMotion.snappy,
-          width: 46,
-          height: 26,
-          padding: const EdgeInsets.all(3),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(999),
-            color: trackColor,
-            border: Border.all(
-              color: value ? glass.accent.withValues(alpha: 0.6) : glass.borderColor,
-              width: 1,
-            ),
-            boxShadow: (value && enabled)
-                ? [
-                    BoxShadow(
-                      color: glass.accent.withValues(alpha: 0.35),
-                      blurRadius: 10,
-                      offset: const Offset(0, 2),
-                    ),
-                  ]
-                : null,
+      label: widget.label,
+      child: FocusableActionDetector(
+        enabled: enabled,
+        mouseCursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
+        onShowFocusHighlight: (focused) => setState(() => _focused = focused),
+        actions: <Type, Action<Intent>>{
+          ActivateIntent: CallbackAction<ActivateIntent>(
+            onInvoke: (_) {
+              _toggle();
+              return null;
+            },
           ),
-          child: AnimatedAlign(
-            duration: LinkSendMotion.medium,
-            curve: LinkSendMotion.springOut,
-            alignment: value ? Alignment.centerRight : Alignment.centerLeft,
-            child: Container(
-              width: 18,
-              height: 18,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: value && isDark ? const Color(0xFF042F2E) : Colors.white,
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.22),
-                    blurRadius: 4,
-                    offset: const Offset(0, 1),
+          ButtonActivateIntent: CallbackAction<ButtonActivateIntent>(
+            onInvoke: (_) {
+              _toggle();
+              return null;
+            },
+          ),
+        },
+        child: GestureDetector(
+          onTap: enabled ? _toggle : null,
+          behavior: HitTestBehavior.opaque,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+            child: Center(
+              widthFactor: 1.0,
+              heightFactor: 1.0,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(999),
+                  border: _focused
+                      ? Border.all(color: theme.colorScheme.primary, width: 2)
+                      : Border.all(color: Colors.transparent, width: 2),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(2),
+                  child: AnimatedContainer(
+                    duration: duration,
+                    curve: LinkSendMotion.snappy,
+                    width: 46,
+                    height: 26,
+                    padding: const EdgeInsets.all(3),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(999),
+                      color: trackColor,
+                      border: Border.all(
+                        color: widget.value ? glass.accent.withValues(alpha: 0.6) : glass.borderColor,
+                        width: 1,
+                      ),
+                      boxShadow: (widget.value && enabled)
+                          ? [
+                              BoxShadow(
+                                color: glass.accent.withValues(alpha: 0.35),
+                                blurRadius: 10,
+                                offset: const Offset(0, 2),
+                              ),
+                            ]
+                          : null,
+                    ),
+                    child: AnimatedAlign(
+                      duration: duration,
+                      curve: LinkSendMotion.springOut,
+                      alignment: widget.value ? Alignment.centerRight : Alignment.centerLeft,
+                      child: Container(
+                        width: 18,
+                        height: 18,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: widget.value && isDark ? const Color(0xFF042F2E) : Colors.white,
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.22),
+                              blurRadius: 4,
+                              offset: const Offset(0, 1),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
                   ),
-                ],
+                ),
               ),
             ),
           ),
@@ -520,6 +658,7 @@ class LiquidProgressBar extends StatelessWidget {
     }
 
     final clamped = value!.clamp(0.0, 1.0);
+    final duration = LinkSendMotion.effectiveDuration(context, LinkSendMotion.fast);
     return Container(
       height: height,
       width: double.infinity,
@@ -530,7 +669,7 @@ class LiquidProgressBar extends StatelessWidget {
       child: Align(
         alignment: Alignment.centerLeft,
         child: AnimatedFractionallySizedBox(
-          duration: LinkSendMotion.fast,
+          duration: duration,
           curve: LinkSendMotion.snappy,
           widthFactor: clamped,
           heightFactor: 1,
@@ -554,8 +693,8 @@ class LiquidProgressBar extends StatelessWidget {
   }
 }
 
-/// Animated rounded filter pill with glass border and tactile press feedback.
-class GlassFilterPill extends StatelessWidget {
+/// Animated rounded filter pill with glass border, keyboard focus ring, semantics, and tactile press feedback.
+class GlassFilterPill extends StatefulWidget {
   final Widget label;
   final bool selected;
   final VoidCallback onTap;
@@ -568,34 +707,74 @@ class GlassFilterPill extends StatelessWidget {
   });
 
   @override
+  State<GlassFilterPill> createState() => _GlassFilterPillState();
+}
+
+class _GlassFilterPillState extends State<GlassFilterPill> {
+  bool _focused = false;
+
+  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final glass = LinkSendGlassColors.of(context);
     final isDark = theme.brightness == Brightness.dark;
+    final duration = LinkSendMotion.effectiveDuration(context, LinkSendMotion.fast);
+    final minHeight = checkPlatformIsDesktop() ? 32.0 : 48.0;
 
-    return TactilePress(
-      onTap: onTap,
-      scale: 0.95,
-      child: AnimatedContainer(
-        duration: LinkSendMotion.fast,
-        curve: LinkSendMotion.snappy,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(999),
-          color: selected
-              ? glass.accent.withValues(alpha: isDark ? 0.20 : 0.14)
-              : (isDark ? Colors.white.withValues(alpha: 0.05) : Colors.black.withValues(alpha: 0.04)),
-          border: Border.all(
-            color: selected ? glass.accent.withValues(alpha: 0.65) : glass.borderColor,
-            width: 1,
+    return Semantics(
+      button: true,
+      selected: widget.selected,
+      child: FocusableActionDetector(
+        mouseCursor: SystemMouseCursors.click,
+        onShowFocusHighlight: (focused) => setState(() => _focused = focused),
+        actions: <Type, Action<Intent>>{
+          ActivateIntent: CallbackAction<ActivateIntent>(
+            onInvoke: (_) {
+              widget.onTap();
+              return null;
+            },
           ),
-        ),
-        child: DefaultTextStyle(
-          style: (theme.textTheme.labelMedium ?? const TextStyle(fontSize: 12)).copyWith(
-            fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-            color: selected ? glass.accent : theme.colorScheme.onSurfaceVariant,
+          ButtonActivateIntent: CallbackAction<ButtonActivateIntent>(
+            onInvoke: (_) {
+              widget.onTap();
+              return null;
+            },
           ),
-          child: Center(child: label),
+        },
+        child: TactilePress(
+          onTap: widget.onTap,
+          scale: 0.95,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: minHeight),
+            child: Center(
+              widthFactor: 1.0,
+              heightFactor: 1.0,
+              child: AnimatedContainer(
+                duration: duration,
+                curve: LinkSendMotion.snappy,
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(999),
+                  color: widget.selected
+                      ? glass.accent.withValues(alpha: isDark ? 0.20 : 0.14)
+                      : (isDark ? Colors.white.withValues(alpha: 0.05) : Colors.black.withValues(alpha: 0.04)),
+                  border: Border.all(
+                    color: _focused
+                        ? theme.colorScheme.primary
+                        : (widget.selected ? glass.accent.withValues(alpha: 0.65) : glass.borderColor),
+                    width: _focused ? 2 : 1,
+                  ),
+                ),
+                child: DefaultTextStyle(
+                  style: (theme.textTheme.labelMedium ?? const TextStyle(fontSize: 12)).copyWith(
+                    fontWeight: widget.selected ? FontWeight.w600 : FontWeight.w500,
+                    color: widget.selected ? glass.accent : theme.colorScheme.onSurfaceVariant,
+                  ),
+                  child: Center(child: widget.label),
+                ),
+              ),
+            ),
+          ),
         ),
       ),
     );

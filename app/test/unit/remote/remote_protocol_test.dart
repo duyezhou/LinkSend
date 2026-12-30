@@ -96,4 +96,50 @@ void main() {
       expect(restored.trusted, isTrue);
     });
   });
+
+  group('RemoteQualityPreset and zoom boost', () {
+    test('original preset preserves native resolution and is default fallback', () {
+      expect(RemoteQualityPreset.original.label, '原画');
+      expect(RemoteQualityPreset.original.maxWidth, 0);
+      expect(RemoteQualityPreset.original.jpegQuality, 90);
+      expect(RemoteQualityPreset.fromName('original'), RemoteQualityPreset.original);
+      expect(RemoteQualityPreset.fromName('unknown_value'), RemoteQualityPreset.original);
+      expect(RemoteQualityPreset.fromName(null), RemoteQualityPreset.original);
+    });
+
+    test('RemoteClientSession defaults to original and manages zoom boost without losing selection', () {
+      final session = RemoteClientSession(
+        sessionId: 's1',
+        peerFingerprint: 'PEERFP',
+        peerAlias: 'Office-PC',
+        host: '192.168.1.20',
+        port: 53318,
+        myFingerprint: 'MYFP',
+      );
+      addTearDown(session.dispose);
+
+      expect(session.quality, RemoteQualityPreset.original);
+      expect(session.effectiveQuality, RemoteQualityPreset.original);
+      expect(session.isZoomBoostActive, isFalse);
+
+      session.setQuality(RemoteQualityPreset.balanced);
+      expect(session.quality, RemoteQualityPreset.balanced);
+      expect(session.effectiveQuality, RemoteQualityPreset.balanced);
+
+      session.setZoomBoost(true);
+      expect(session.isZoomBoostActive, isTrue);
+      expect(session.quality, RemoteQualityPreset.balanced);
+      expect(session.effectiveQuality, RemoteQualityPreset.original);
+
+      session.setZoomBoost(false);
+      expect(session.isZoomBoostActive, isFalse);
+      expect(session.effectiveQuality, RemoteQualityPreset.balanced);
+
+      session.setZoomBoost(true);
+      session.setQuality(RemoteQualityPreset.smooth);
+      expect(session.isZoomBoostActive, isFalse);
+      expect(session.quality, RemoteQualityPreset.smooth);
+      expect(session.effectiveQuality, RemoteQualityPreset.smooth);
+    });
+  });
 }

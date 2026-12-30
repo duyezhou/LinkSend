@@ -1,4 +1,7 @@
+import 'dart:ui' show Tristate;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:localsend_app/config/theme.dart';
 import 'package:localsend_app/model/persistence/color_mode.dart';
@@ -36,6 +39,7 @@ void main() {
         home: Scaffold(
           body: Center(
             child: MorphCopyButton(
+              minTouchTarget: 48,
               onCopy: () => copyCount++,
             ),
           ),
@@ -43,10 +47,14 @@ void main() {
       ),
     );
 
+    final size = tester.getSize(find.byType(MorphCopyButton));
+    expect(size.width, greaterThanOrEqualTo(48));
+    expect(size.height, greaterThanOrEqualTo(48));
+
     expect(find.byIcon(Icons.copy_rounded), findsOneWidget);
     await tester.tap(find.byType(MorphCopyButton));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 220));
 
     expect(copyCount, 1);
     expect(find.byIcon(Icons.check_rounded), findsOneWidget);
@@ -56,7 +64,8 @@ void main() {
     expect(find.byIcon(Icons.copy_rounded), findsOneWidget);
   });
 
-  testWidgets('SpringSwitch toggles value on tap and respects disabled state', (tester) async {
+  testWidgets('SpringSwitch toggles via tap and keyboard, reports semantics, and enforces 48dp target', (tester) async {
+    final semanticsHandle = tester.ensureSemantics();
     var state = false;
     await tester.pumpWidget(
       MaterialApp(
@@ -65,6 +74,7 @@ void main() {
           body: StatefulBuilder(
             builder: (context, setState) => Center(
               child: SpringSwitch(
+                label: '启用同步',
                 value: state,
                 onChanged: (next) => setState(() => state = next),
               ),
@@ -74,7 +84,25 @@ void main() {
       ),
     );
 
+    final size = tester.getSize(find.byType(SpringSwitch));
+    expect(size.width, greaterThanOrEqualTo(48));
+    expect(size.height, greaterThanOrEqualTo(48));
+
+    final semanticsNode = tester.getSemantics(find.byType(SpringSwitch));
+    expect(semanticsNode.label, '启用同步');
+    expect(semanticsNode.getSemanticsData().flagsCollection.isToggled, Tristate.isFalse);
+
     await tester.tap(find.byType(SpringSwitch));
+    await tester.pumpAndSettle();
+    expect(state, isTrue);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pumpAndSettle();
+    expect(state, isFalse);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pumpAndSettle();
     expect(state, isTrue);
 
@@ -94,6 +122,103 @@ void main() {
     await tester.tap(find.byType(SpringSwitch));
     await tester.pumpAndSettle();
     expect(find.byType(SpringSwitch), findsOneWidget);
+    semanticsHandle.dispose();
+  });
+
+  testWidgets('GlassFilterPill supports keyboard activation and reports selected semantics', (tester) async {
+    final semanticsHandle = tester.ensureSemantics();
+    var taps = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: getTheme(ColorMode.localsend, Colors.teal, Brightness.light, null),
+        home: Scaffold(
+          body: Center(
+            child: GlassFilterPill(
+              label: const Text('全部'),
+              selected: true,
+              onTap: () => taps++,
+            ),
+          ),
+        ),
+      ),
+    );
+
+    final semanticsData = tester.getSemantics(find.byType(GlassFilterPill)).getSemanticsData();
+    expect(semanticsData.flagsCollection.isSelected, Tristate.isTrue);
+    expect(semanticsData.flagsCollection.isButton, isTrue);
+
+    await tester.tap(find.byType(GlassFilterPill));
+    await tester.pumpAndSettle();
+    expect(taps, 1);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(taps, 2);
+    semanticsHandle.dispose();
+  });
+
+  testWidgets('Motion widgets snap instantly when disableAnimations is true', (tester) async {
+    var switchValue = false;
+    var copied = false;
+    await tester.pumpWidget(
+      MediaQuery(
+        data: const MediaQueryData(disableAnimations: true),
+        child: MaterialApp(
+          theme: getTheme(ColorMode.localsend, Colors.teal, Brightness.dark, null),
+          home: Scaffold(
+            body: StatefulBuilder(
+              builder: (context, setState) => Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const NumberFlowText('42%'),
+                  const LiquidProgressBar(value: 0.5),
+                  SpringSwitch(
+                    value: switchValue,
+                    onChanged: (next) => setState(() => switchValue = next),
+                  ),
+                  MorphCopyButton(onCopy: () => copied = true),
+                  GlassFilterPill(label: const Text('在线'), selected: false, onTap: () {}),
+                  TactilePress(onTap: () {}, child: const Text('按压')),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(find.byType(AnimatedSwitcher), findsOneWidget); // MorphCopyButton only; NumberFlowText skips switcher
+    await tester.tap(find.byType(SpringSwitch));
+    await tester.pump();
+    expect(switchValue, isTrue);
+
+    await tester.tap(find.byType(MorphCopyButton));
+    await tester.pump();
+    expect(copied, isTrue);
+    expect(find.byIcon(Icons.check_rounded), findsOneWidget);
+
+    await tester.pump(const Duration(milliseconds: 1600));
+    await tester.pump();
+  });
+
+  test('LinkSendGlassColors.fromColorScheme enforces AA light tokens and OLED surfaces', () {
+    final lightTheme = getTheme(ColorMode.localsend, Colors.teal, Brightness.light, null);
+    final lightGlass = lightTheme.extension<LinkSendGlassColors>()!;
+    expect(lightGlass.accent, const Color(0xFF0F766E));
+    expect(lightGlass.onlineText, const Color(0xFF047857));
+    expect(lightTheme.colorScheme.surface, const Color(0xFFEFF4F9));
+    expect(lightTheme.colorScheme.surfaceContainerLow, const Color(0xFFF7FAFC));
+
+    final oledTheme = getTheme(ColorMode.oled, Colors.teal, Brightness.dark, null);
+    final oledGlass = oledTheme.extension<LinkSendGlassColors>()!;
+    expect(oledGlass.canvas, Colors.black);
+    expect(oledGlass.receivedBubbleColor, const Color(0xFF0E131D));
+
+    final customTheme = getTheme(ColorMode.custom, Colors.indigo, Brightness.dark, null);
+    final customGlass = customTheme.extension<LinkSendGlassColors>()!;
+    expect(customGlass.accent, customTheme.colorScheme.primary);
   });
 
   testWidgets('LiquidProgressBar and LinkSendGlassSurface render in dark and light themes', (tester) async {

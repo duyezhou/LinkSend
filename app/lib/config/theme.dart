@@ -17,7 +17,7 @@ ThemeData getTheme(ColorMode colorMode, Color customColor, Brightness brightness
   }
 
   final colorScheme = _determineColorScheme(colorMode, customColor, brightness, dynamicColors);
-  final glassColors = brightness == Brightness.dark ? LinkSendGlassColors.dark() : LinkSendGlassColors.light();
+  final glassColors = LinkSendGlassColors.fromColorScheme(colorScheme);
 
   final inputBorder = OutlineInputBorder(
     borderSide: BorderSide(color: glassColors.borderColor),
@@ -108,7 +108,8 @@ ThemeData getTheme(ColorMode colorMode, Color customColor, Brightness brightness
     ),
     elevatedButtonTheme: ElevatedButtonThemeData(
       style: ElevatedButton.styleFrom(
-        foregroundColor: colorScheme.brightness == Brightness.dark ? Colors.white : null,
+        backgroundColor: colorScheme.primary,
+        foregroundColor: colorScheme.onPrimary,
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       ),
@@ -222,10 +223,10 @@ ColorScheme _determineColorScheme(ColorMode mode, Color customColor, Brightness 
           outlineVariant: const Color(0xFF1E293B),
         )
       : ColorScheme.fromSeed(
-          seedColor: const Color(0xFF0D9488),
+          seedColor: const Color(0xFF0F766E),
           brightness: Brightness.light,
         ).copyWith(
-          primary: const Color(0xFF0D9488),
+          primary: const Color(0xFF0F766E),
           onPrimary: Colors.white,
           primaryContainer: const Color(0xFFCCFBF1),
           onPrimaryContainer: const Color(0xFF115E59),
@@ -233,9 +234,9 @@ ColorScheme _determineColorScheme(ColorMode mode, Color customColor, Brightness 
           onSecondary: Colors.white,
           secondaryContainer: const Color(0xFFE0F2FE),
           onSecondaryContainer: const Color(0xFF0C4A6E),
-          surface: const Color(0xFFF2F6FA),
+          surface: const Color(0xFFEFF4F9),
           surfaceContainerLowest: Colors.white,
-          surfaceContainerLow: Colors.white,
+          surfaceContainerLow: const Color(0xFFF7FAFC),
           surfaceContainer: const Color(0xFFEDF2F7),
           surfaceContainerHigh: const Color(0xFFE5ECF4),
           surfaceContainerHighest: const Color(0xFFDCE5EF),
@@ -264,7 +265,7 @@ ColorScheme _determineColorScheme(ColorMode mode, Color customColor, Brightness 
 ThemeData _getYaruTheme(Brightness brightness) {
   final baseTheme = brightness == Brightness.light ? yaru.yaruLight : yaru.yaruDark;
   final colorScheme = baseTheme.colorScheme;
-  final glassColors = brightness == Brightness.dark ? LinkSendGlassColors.dark() : LinkSendGlassColors.light();
+  final glassColors = LinkSendGlassColors.fromColorScheme(colorScheme);
 
   final inputBorder = OutlineInputBorder(
     borderSide: BorderSide(color: glassColors.borderColor),
@@ -308,7 +309,8 @@ ThemeData _getYaruTheme(Brightness brightness) {
     ),
     elevatedButtonTheme: ElevatedButtonThemeData(
       style: ElevatedButton.styleFrom(
-        foregroundColor: colorScheme.brightness == Brightness.dark ? Colors.white : null,
+        backgroundColor: colorScheme.primary,
+        foregroundColor: colorScheme.onPrimary,
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       ),

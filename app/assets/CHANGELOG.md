@@ -1,3 +1,11 @@
+## 2.4.1 (2026-12-30)
+
+- feat(remote): 远程桌面默认采用原生分辨率「原画」档（零降采样）保障内网清晰度，保留高清/均衡/流畅降采样档位并支持放大自动切回原画与高质量重采样
+- feat(remote): 远程桌面全面支持双指捏合缩放（1.0x–5.0x）、工具栏一键缩放/复位、放大后单指平移与触控板光标自动跟随，并修正竖屏留黑边下的点击坐标映射精度
+- fix(ui): 提升浅色模式主色（`#0F766E`）、在线状态文字与深色发送气泡次级文本对比度至 WCAG AA 标准，统一 OLED 与自定义动态色派生 `LinkSendGlassColors.fromColorScheme`
+- fix(a11y): 补齐自定义交互控件键盘焦点、Space/Enter 触发、语义树标签、移动端 48dp 触控热区、桌面端折叠态 `ExcludeSemantics` 与 `MediaQuery.disableAnimationsOf` 减弱动效适配
+- style(ui): 收紧弹簧回弹曲线与过渡时长，精简重复装饰胶囊与嵌套描边卡片，新增项目根目录 `DESIGN.md` 设计令牌规范并扩充动效与无障碍单元测试
+
 ## 2.4.0 (2026-12-30)
 
 - feat(ui): 全量核心界面升级为「液态玻璃深邃风」（Liquid Glass Deep/Dark），重构 Obsidian 深色与 Frosted Porcelain 浅色主题配色、浮层玻璃高光边框与分层阴影体系，零新增外部依赖

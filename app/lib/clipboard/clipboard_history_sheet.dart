@@ -85,16 +85,17 @@ class _ClipboardHistorySheet extends StatelessWidget {
                     style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
                   ),
                   if (entries.isNotEmpty) ...[
-                    const SizedBox(width: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: glass.accent.withValues(alpha: 0.15),
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: NumberFlowText(
-                        '${entries.length}',
-                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: glass.accent),
+                    const SizedBox(width: 6),
+                    Text(
+                      '·',
+                      style: theme.textTheme.labelMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                    ),
+                    const SizedBox(width: 6),
+                    NumberFlowText(
+                      '${entries.length}',
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                        color: theme.colorScheme.onSurfaceVariant,
                       ),
                     ),
                   ],
@@ -158,95 +159,95 @@ class _ClipboardHistorySheet extends StatelessWidget {
                         ),
                       ),
                     )
-                  : ListView.builder(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  : ListView.separated(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
                       itemCount: entries.length,
+                      separatorBuilder: (_, _) => Divider(
+                        height: 1,
+                        indent: 14,
+                        endIndent: 14,
+                        color: glass.borderColor,
+                      ),
                       itemBuilder: (context, index) {
                         final ClipboardHistoryEntry entry = entries[index];
-                        return Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 4),
-                          child: TactilePress(
-                            scale: 0.985,
-                            child: LinkSendGlassSurface(
-                              enableBlur: false,
-                              borderRadius: BorderRadius.circular(14),
-                              showSpecularSheen: false,
-                              child: Material(
-                                color: Colors.transparent,
-                                child: InkWell(
-                                  borderRadius: BorderRadius.circular(14),
-                                  onTap: () async {
-                                    if (insertMode) {
-                                      Navigator.of(context).pop(entry.text);
-                                    } else {
-                                      await Clipboard.setData(ClipboardData(text: entry.text));
-                                      if (context.mounted) {
-                                        context.showSnackBar('已复制到剪贴板');
-                                        Navigator.of(context).pop();
-                                      }
-                                    }
-                                  },
-                                  child: Padding(
-                                    padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
-                                    child: Row(
-                                      children: [
-                                        Expanded(
-                                          child: Column(
-                                            crossAxisAlignment: CrossAxisAlignment.start,
+                        return TactilePress(
+                          scale: 0.99,
+                          child: Material(
+                            color: Colors.transparent,
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(12),
+                              onTap: () async {
+                                if (insertMode) {
+                                  Navigator.of(context).pop(entry.text);
+                                } else {
+                                  await Clipboard.setData(ClipboardData(text: entry.text));
+                                  if (context.mounted) {
+                                    context.showSnackBar('已复制到剪贴板');
+                                    Navigator.of(context).pop();
+                                  }
+                                }
+                              },
+                              child: Padding(
+                                padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            entry.text,
+                                            maxLines: 2,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: theme.textTheme.bodyMedium,
+                                          ),
+                                          const SizedBox(height: 6),
+                                          Wrap(
+                                            spacing: 8,
+                                            crossAxisAlignment: WrapCrossAlignment.center,
                                             children: [
-                                              Text(
-                                                entry.text,
-                                                maxLines: 2,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: theme.textTheme.bodyMedium,
-                                              ),
-                                              const SizedBox(height: 6),
-                                              Wrap(
-                                                spacing: 6,
-                                                crossAxisAlignment: WrapCrossAlignment.center,
+                                              Row(
+                                                mainAxisSize: MainAxisSize.min,
                                                 children: [
-                                                  Container(
-                                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
-                                                    decoration: BoxDecoration(
-                                                      color: (entry.isRemote ? glass.accentSecondary : glass.accent)
-                                                          .withValues(alpha: 0.14),
-                                                      borderRadius: BorderRadius.circular(6),
-                                                    ),
-                                                    child: Text(
-                                                      entry.isRemote ? '来自 ${entry.sourceAlias}' : '本机复制',
-                                                      style: theme.textTheme.labelSmall?.copyWith(
-                                                        color: entry.isRemote ? glass.accentSecondary : glass.accent,
-                                                        fontWeight: FontWeight.w600,
-                                                      ),
-                                                    ),
+                                                  Icon(
+                                                    entry.isRemote ? Icons.devices_rounded : Icons.content_copy_rounded,
+                                                    size: 13,
+                                                    color: entry.isRemote ? glass.accentSecondary : glass.accent,
                                                   ),
+                                                  const SizedBox(width: 4),
                                                   Text(
-                                                    _formatTime(entry.createdAt),
-                                                    style: theme.textTheme.bodySmall?.copyWith(
-                                                      color: theme.colorScheme.onSurfaceVariant,
-                                                      fontSize: 11.5,
+                                                    entry.isRemote ? '来自 ${entry.sourceAlias}' : '本机复制',
+                                                    style: theme.textTheme.labelMedium?.copyWith(
+                                                      color: entry.isRemote ? glass.accentSecondary : glass.accent,
+                                                      fontWeight: FontWeight.w600,
                                                     ),
                                                   ),
                                                 ],
                                               ),
+                                              Text(
+                                                _formatTime(entry.createdAt),
+                                                style: theme.textTheme.bodySmall?.copyWith(
+                                                  color: theme.colorScheme.onSurfaceVariant,
+                                                ),
+                                              ),
                                             ],
                                           ),
-                                        ),
-                                        const SizedBox(width: 8),
-                                        MorphCopyButton(
-                                          tooltip: '复制',
-                                          size: 18,
-                                          padding: const EdgeInsets.all(6),
-                                          onCopy: () async {
-                                            await Clipboard.setData(ClipboardData(text: entry.text));
-                                            if (context.mounted) {
-                                              context.showSnackBar('已复制到剪贴板');
-                                            }
-                                          },
-                                        ),
-                                      ],
+                                        ],
+                                      ),
                                     ),
-                                  ),
+                                    const SizedBox(width: 8),
+                                    MorphCopyButton(
+                                      tooltip: '复制',
+                                      size: 18,
+                                      padding: const EdgeInsets.all(6),
+                                      onCopy: () async {
+                                        await Clipboard.setData(ClipboardData(text: entry.text));
+                                        if (context.mounted) {
+                                          context.showSnackBar('已复制到剪贴板');
+                                        }
+                                      },
+                                    ),
+                                  ],
                                 ),
                               ),
                             ),

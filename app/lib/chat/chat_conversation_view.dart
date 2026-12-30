@@ -663,14 +663,14 @@ class _ChatConversationViewState extends State<ChatConversationView> with Refena
                             Icon(
                               isPaired ? Icons.verified_user_rounded : Icons.shield_outlined,
                               size: 15,
-                              color: isPaired ? glass.onlineEmerald : theme.colorScheme.onSurfaceVariant,
+                              color: isPaired ? glass.onlineText : theme.colorScheme.onSurfaceVariant,
                             ),
                             const SizedBox(width: 4),
                             Text(
                               isPaired ? '已配对' : '未配对',
                               style: theme.textTheme.labelMedium?.copyWith(
                                 fontWeight: FontWeight.w600,
-                                color: isPaired ? glass.onlineEmerald : theme.colorScheme.onSurfaceVariant,
+                                color: isPaired ? glass.onlineText : theme.colorScheme.onSurfaceVariant,
                               ),
                             ),
                           ],
