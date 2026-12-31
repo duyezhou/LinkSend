@@ -1,6 +1,6 @@
 ---
 name: LinkSend Design System
-version: "2.4.1"
+version: "2.5.0"
 platforms:
   - windows-x64 (Flutter)
   - android-arm64 (Flutter)
@@ -117,6 +117,7 @@ tokens:
 
 ### 表面与层级
 - **Do**：毛玻璃底板内的列表条目使用 `ListView.separated` 透明行 + 底部 `1px` 分割线；仅选中态叠加着色底与细边。
+- **Do**：`LinkSendGlassSurface(prismRim: true)` 仅用于顶层浮起容器：悬浮顶栏、底部输入栏、全局拖拽遮罩、远控液态灵动胶囊与后台传输浮岛，以 1px 方向性渐变描边替代普通单色边框。
 - **Don't**：在 `enableBlur: true` 的弹窗或卡片内部继续嵌套带 1px 边框的 `LinkSendGlassSurface`（杜绝“卡片套卡片”）。
 
 ### 色彩与对比度
@@ -133,4 +134,8 @@ tokens:
 - **Do**：`SpringSwitch`、`GlassFilterPill`、`TactilePress` 等自研交互组件使用 `FocusableActionDetector` 支持桌面端 `Tab` 聚焦、`Space`/`Enter` 激活与 `2px` 焦点环，并提供准确的 `Semantics`。
 - **Do**：Android 端图标按钮、开关、复制按钮和筛选胶囊的命中区均不小于 `48x48dp`。
 - **Do**：被视觉裁剪或隐藏的面板同步包裹 `ExcludeSemantics`、`FocusScope(canRequestFocus: false)` 与 `IgnorePointer`。
+- **Do**：互斥筛选栏优先使用 `SlidingSegmentedPill<T>`（单枚发光滑块在玻璃槽内弹性移位，超过 4 项自动横向滚动）；侧栏常驻提供 `全部 | 在线` 默认分段（存在收藏或分组时自动追加）；大文件传输卡片与远控后台传输浮岛使用 `LiquidProgressRing`（`value == null` 时保持静态弧零常驻 Ticker）；异步瞬时动作（如远控快捷同步剪贴板）使用 `AsyncStateButton` 固定最小尺寸防抖动切换 `idle → loading → done`；`SpringSwitch` 切换瞬态保留 `90ms` 轻微横向拉伸回弹（减动效模式下禁用）。
+- **Do**：深色会话工作区允许叠加一层静态 `IgnorePointer` 径向环境光场（零 Ticker），为顶栏与底部悬浮输入栏（`blurSigma: 20`、`prismRim: true`）提供克制的玻璃折射层次。
+- **Do**：远控悬浮工具栏、缩放复位胶囊与后台传输灵动岛统一采用半透液态玻璃 `0xA60B1220`（65% 不透明）+ `blurSigma: 22` + `prismRim: true` + 柔和青绿外发光双层投影，内含 `OnlineStatusDot`、方向感知 `NumberFlowText` 缩放倍率与画质档位；后台传输浮岛与缩放复位胶囊合并排布于视口右下角，字号统一不小于 `12px`。
+- **Do**：侧栏设备拖拽排序通过独立 `ReorderableDragStartListener` 尾部 6 点手柄触发（移动端热区 `48x48dp`），完整保留卡片主体点击进会话与长按/右键菜单；自定义顺序仅持久化至 `ls_peer_custom_order`，严禁改动 `peers.json` 结构。
 - **Don't**：使用 `Curves.easeIn` 作为 `AnimatedSwitcher` 退场曲线，或添加无用户交互触发的常驻循环动画。

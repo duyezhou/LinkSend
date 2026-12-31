@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
@@ -187,6 +188,7 @@ class LinkSendGlassSurface extends StatelessWidget {
   final EdgeInsetsGeometry? padding;
   final List<BoxShadow>? boxShadow;
   final bool showSpecularSheen;
+  final bool prismRim;
 
   const LinkSendGlassSurface({
     required this.child,
@@ -198,6 +200,7 @@ class LinkSendGlassSurface extends StatelessWidget {
     this.padding,
     this.boxShadow,
     this.showSpecularSheen = true,
+    this.prismRim = false,
     super.key,
   });
 
@@ -211,7 +214,7 @@ class LinkSendGlassSurface extends StatelessWidget {
       decoration: BoxDecoration(
         color: fill,
         borderRadius: borderRadius,
-        border: border ?? Border.all(color: glass.borderColor, width: 1),
+        border: border ?? (prismRim ? null : Border.all(color: glass.borderColor, width: 1)),
         gradient: showSpecularSheen
             ? LinearGradient(
                 begin: Alignment.topCenter,
@@ -229,6 +232,18 @@ class LinkSendGlassSurface extends StatelessWidget {
       ),
       child: padding != null ? Padding(padding: padding!, child: child) : child,
     );
+
+    if (prismRim) {
+      content = CustomPaint(
+        foregroundPainter: _PrismRimPainter(
+          borderRadius: borderRadius,
+          isDark: isDark,
+          accent: glass.accent,
+          midColor: glass.borderColor,
+        ),
+        child: content,
+      );
+    }
 
     if (enableBlur) {
       content = ClipRRect(
@@ -255,6 +270,56 @@ class LinkSendGlassSurface extends StatelessWidget {
       );
     }
     return content;
+  }
+}
+
+class _PrismRimPainter extends CustomPainter {
+  final BorderRadius borderRadius;
+  final bool isDark;
+  final Color accent;
+  final Color midColor;
+
+  const _PrismRimPainter({
+    required this.borderRadius,
+    required this.isDark,
+    required this.accent,
+    required this.midColor,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final rect = Offset.zero & size;
+    final rrect = borderRadius.toRRect(rect).deflate(0.5);
+    final colors = isDark
+        ? [
+            Colors.white.withValues(alpha: 0.36),
+            accent.withValues(alpha: 0.26),
+            Colors.white.withValues(alpha: 0.08),
+          ]
+        : [
+            Colors.white.withValues(alpha: 0.96),
+            midColor,
+            const Color(0xFF94A3B8).withValues(alpha: 0.38),
+          ];
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.15
+      ..shader = LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: colors,
+        stops: const [0.0, 0.48, 1.0],
+      ).createShader(rect);
+    canvas.drawRRect(rrect, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _PrismRimPainter oldDelegate) {
+    return oldDelegate.borderRadius != borderRadius ||
+        oldDelegate.isDark != isDark ||
+        oldDelegate.accent != accent ||
+        oldDelegate.midColor != midColor;
   }
 }
 
@@ -340,8 +405,8 @@ class _TactilePressState extends State<TactilePress> {
   }
 }
 
-/// Odometer-style rolling digits with tabular figures while keeping symbols (like '%') fixed.
-class NumberFlowText extends StatelessWidget {
+/// Direction-aware odometer rolling digits with tabular figures while keeping symbols fixed.
+class NumberFlowText extends StatefulWidget {
   final String text;
   final TextStyle? style;
 
@@ -352,46 +417,88 @@ class NumberFlowText extends StatelessWidget {
   });
 
   @override
+  State<NumberFlowText> createState() => _NumberFlowTextState();
+}
+
+class _NumberFlowTextState extends State<NumberFlowText> {
+  static final RegExp _numberPattern = RegExp(r'-?\d+(?:\.\d+)?');
+  double? _lastValue;
+  double _direction = 1.0;
+
+  @override
+  void initState() {
+    super.initState();
+    _lastValue = _extractNumber(widget.text);
+  }
+
+  @override
+  void didUpdateWidget(covariant NumberFlowText oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.text != oldWidget.text) {
+      final nextValue = _extractNumber(widget.text);
+      if (nextValue != null && _lastValue != null && nextValue != _lastValue) {
+        _direction = nextValue > _lastValue! ? 1.0 : -1.0;
+      }
+      if (nextValue != null) {
+        _lastValue = nextValue;
+      }
+    }
+  }
+
+  static double? _extractNumber(String input) {
+    final match = _numberPattern.firstMatch(input);
+    if (match == null) return null;
+    return double.tryParse(match.group(0)!);
+  }
+
+  static bool _isDigit(String ch) => ch.length == 1 && ch.codeUnitAt(0) >= 48 && ch.codeUnitAt(0) <= 57;
+
+  @override
   Widget build(BuildContext context) {
-    final effectiveStyle = (style ?? DefaultTextStyle.of(context).style).copyWith(
+    final effectiveStyle = (widget.style ?? DefaultTextStyle.of(context).style).copyWith(
       fontFeatures: const [FontFeature.tabularFigures()],
     );
     final disableAnimations = MediaQuery.disableAnimationsOf(context);
     final duration = LinkSendMotion.effectiveDuration(context, LinkSendMotion.fast);
-    final chars = text.split('');
+    final chars = widget.text.split('');
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         for (int i = 0; i < chars.length; i++)
           (_isDigit(chars[i]) && !disableAnimations)
-              ? ClipRect(
-                  child: AnimatedSwitcher(
-                    duration: duration,
-                    switchInCurve: LinkSendMotion.snappy,
-                    switchOutCurve: Curves.easeOut,
-                    transitionBuilder: (child, animation) {
-                      final offset = Tween<Offset>(
-                        begin: const Offset(0, 0.55),
-                        end: Offset.zero,
-                      ).animate(animation);
-                      return FadeTransition(
-                        opacity: animation,
-                        child: SlideTransition(position: offset, child: child),
-                      );
-                    },
-                    child: Text(
-                      chars[i],
-                      key: ValueKey('d_${chars.length - i}_${chars[i]}'),
-                      style: effectiveStyle,
-                    ),
-                  ),
+              ? Builder(
+                  builder: (context) {
+                    final targetKey = ValueKey('d_${chars.length - i}_${chars[i]}');
+                    return ClipRect(
+                      child: AnimatedSwitcher(
+                        duration: duration,
+                        switchInCurve: LinkSendMotion.snappy,
+                        switchOutCurve: Curves.easeOut,
+                        transitionBuilder: (child, animation) {
+                          final isIncoming = child.key == targetKey;
+                          final beginDy = (isIncoming ? 0.55 : -0.55) * _direction;
+                          final offset = Tween<Offset>(
+                            begin: Offset(0, beginDy),
+                            end: Offset.zero,
+                          ).animate(animation);
+                          return FadeTransition(
+                            opacity: animation,
+                            child: SlideTransition(position: offset, child: child),
+                          );
+                        },
+                        child: Text(
+                          chars[i],
+                          key: targetKey,
+                          style: effectiveStyle,
+                        ),
+                      ),
+                    );
+                  },
                 )
               : Text(chars[i], style: effectiveStyle),
       ],
     );
   }
-
-  static bool _isDigit(String ch) => ch.length == 1 && ch.codeUnitAt(0) >= 48 && ch.codeUnitAt(0) <= 57;
 }
 
 /// Copy button that morphs from copy icon to emerald check mark on tap.
@@ -516,9 +623,29 @@ class SpringSwitch extends StatefulWidget {
 
 class _SpringSwitchState extends State<SpringSwitch> {
   bool _focused = false;
+  bool _stretching = false;
+  Timer? _stretchTimer;
+
+  @override
+  void dispose() {
+    _stretchTimer?.cancel();
+    super.dispose();
+  }
+
+  void _triggerStretch() {
+    if (MediaQuery.disableAnimationsOf(context)) return;
+    _stretchTimer?.cancel();
+    setState(() => _stretching = true);
+    _stretchTimer = Timer(const Duration(milliseconds: 90), () {
+      if (mounted) {
+        setState(() => _stretching = false);
+      }
+    });
+  }
 
   void _toggle() {
     if (widget.onChanged != null) {
+      _triggerStretch();
       widget.onChanged!(!widget.value);
     }
   }
@@ -529,7 +656,11 @@ class _SpringSwitchState extends State<SpringSwitch> {
     final glass = LinkSendGlassColors.of(context);
     final enabled = widget.onChanged != null;
     final isDark = theme.brightness == Brightness.dark;
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
     final duration = LinkSendMotion.effectiveDuration(context, LinkSendMotion.medium);
+    final stretchDuration = disableAnimations
+        ? Duration.zero
+        : (_stretching ? const Duration(milliseconds: 90) : LinkSendMotion.fast);
 
     final trackColor = widget.value
         ? glass.accent.withValues(alpha: enabled ? 1.0 : 0.45)
@@ -602,11 +733,13 @@ class _SpringSwitchState extends State<SpringSwitch> {
                       duration: duration,
                       curve: LinkSendMotion.springOut,
                       alignment: widget.value ? Alignment.centerRight : Alignment.centerLeft,
-                      child: Container(
-                        width: 18,
+                      child: AnimatedContainer(
+                        duration: stretchDuration,
+                        curve: _stretching ? Curves.easeOut : LinkSendMotion.springOut,
+                        width: (_stretching && !disableAnimations) ? 22 : 18,
                         height: 18,
                         decoration: BoxDecoration(
-                          shape: BoxShape.circle,
+                          borderRadius: BorderRadius.circular(999),
                           color: widget.value && isDark ? const Color(0xFF042F2E) : Colors.white,
                           boxShadow: [
                             BoxShadow(
@@ -817,6 +950,522 @@ class OnlineStatusDot extends StatelessWidget {
                 ),
               ]
             : null,
+      ),
+    );
+  }
+}
+
+/// Option item for [SlidingSegmentedPill].
+@immutable
+class SlidingSegmentOption<T> {
+  final T value;
+  final String label;
+  final String? semanticLabel;
+
+  const SlidingSegmentOption({
+    required this.value,
+    required this.label,
+    this.semanticLabel,
+  });
+}
+
+/// Motion-inspired segmented control with a single sliding glass thumb.
+class SlidingSegmentedPill<T> extends StatelessWidget {
+  final List<SlidingSegmentOption<T>> options;
+  final T selectedValue;
+  final ValueChanged<T> onChanged;
+  final double? minHeight;
+
+  const SlidingSegmentedPill({
+    required this.options,
+    required this.selectedValue,
+    required this.onChanged,
+    this.minHeight,
+    super.key,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    if (options.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    final theme = Theme.of(context);
+    final glass = LinkSendGlassColors.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final effectiveHeight = minHeight ?? (checkPlatformIsDesktop() ? 36.0 : 48.0);
+    final innerHeight = (effectiveHeight - 6).clamp(24.0, 96.0);
+    final selectedIndex = options.indexWhere((o) => o.value == selectedValue);
+    final duration = LinkSendMotion.effectiveDuration(context, LinkSendMotion.layout);
+
+    return Container(
+      height: effectiveHeight,
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(999),
+        color: isDark ? Colors.white.withValues(alpha: 0.06) : Colors.black.withValues(alpha: 0.04),
+        border: Border.all(color: glass.borderColor, width: 1),
+      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final isBounded = constraints.maxWidth.isFinite;
+          final useScroll = options.length > 4 || !isBounded;
+          final segmentWidth = useScroll
+              ? (isBounded ? math.max(76.0, constraints.maxWidth / options.length) : 76.0)
+              : constraints.maxWidth / options.length;
+          final totalWidth = segmentWidth * options.length;
+
+          final track = SizedBox(
+            width: totalWidth,
+            height: innerHeight,
+            child: Stack(
+              children: [
+                if (selectedIndex >= 0)
+                  AnimatedPositioned(
+                    duration: duration,
+                    curve: LinkSendMotion.fluidLayout,
+                    left: selectedIndex * segmentWidth,
+                    top: 0,
+                    bottom: 0,
+                    width: segmentWidth,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(999),
+                        color: glass.accent.withValues(alpha: isDark ? 0.22 : 0.16),
+                        border: Border.all(
+                          color: glass.accent.withValues(alpha: isDark ? 0.60 : 0.45),
+                          width: 1,
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: glass.accent.withValues(alpha: isDark ? 0.26 : 0.14),
+                            blurRadius: 8,
+                            offset: const Offset(0, 1),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                Row(
+                  children: [
+                    for (final option in options)
+                      SizedBox(
+                        width: segmentWidth,
+                        height: innerHeight,
+                        child: _SlidingSegmentItem(
+                          label: option.label,
+                          semanticLabel: option.semanticLabel,
+                          selected: option.value == selectedValue,
+                          onTap: () => onChanged(option.value),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          );
+
+          if (!useScroll) {
+            return track;
+          }
+          return SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            physics: const ClampingScrollPhysics(),
+            child: track,
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _SlidingSegmentItem extends StatefulWidget {
+  final String label;
+  final String? semanticLabel;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _SlidingSegmentItem({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    this.semanticLabel,
+  });
+
+  @override
+  State<_SlidingSegmentItem> createState() => _SlidingSegmentItemState();
+}
+
+class _SlidingSegmentItemState extends State<_SlidingSegmentItem> {
+  bool _focused = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final glass = LinkSendGlassColors.of(context);
+    final duration = LinkSendMotion.effectiveDuration(context, LinkSendMotion.fast);
+
+    return Semantics(
+      button: true,
+      selected: widget.selected,
+      label: widget.semanticLabel ?? widget.label,
+      child: FocusableActionDetector(
+        mouseCursor: SystemMouseCursors.click,
+        onShowFocusHighlight: (focused) => setState(() => _focused = focused),
+        actions: <Type, Action<Intent>>{
+          ActivateIntent: CallbackAction<ActivateIntent>(
+            onInvoke: (_) {
+              widget.onTap();
+              return null;
+            },
+          ),
+          ButtonActivateIntent: CallbackAction<ButtonActivateIntent>(
+            onInvoke: (_) {
+              widget.onTap();
+              return null;
+            },
+          ),
+        },
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          child: DecoratedBox(
+            position: DecorationPosition.foreground,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(999),
+              border: _focused ? Border.all(color: theme.colorScheme.primary, width: 2) : null,
+            ),
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                child: AnimatedDefaultTextStyle(
+                  duration: duration,
+                  curve: LinkSendMotion.snappy,
+                  style: (theme.textTheme.labelMedium ?? const TextStyle(fontSize: 12)).copyWith(
+                    fontSize: 12,
+                    fontWeight: widget.selected ? FontWeight.w600 : FontWeight.w500,
+                    color: widget.selected ? glass.accent : theme.colorScheme.onSurfaceVariant,
+                  ),
+                  child: Text(
+                    widget.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Circular progress ring with luminous sweep gradient and direction-aware odometer percentage.
+/// Uses a restrained static arc when [value] is null to avoid idle tickers.
+class LiquidProgressRing extends StatelessWidget {
+  final double? value;
+  final double size;
+  final double strokeWidth;
+  final Widget? center;
+
+  const LiquidProgressRing({
+    required this.value,
+    this.size = 46,
+    this.strokeWidth = 4.0,
+    this.center,
+    super.key,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final glass = LinkSendGlassColors.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final isIndeterminate = value == null;
+    final clamped = (value ?? 0.0).clamp(0.0, 1.0);
+    final duration = LinkSendMotion.effectiveDuration(context, LinkSendMotion.fast);
+
+    final trackColor = isDark
+        ? Colors.white.withValues(alpha: 0.10)
+        : const Color(0xFFCBD5E1).withValues(alpha: 0.65);
+
+    final innerContent = center ??
+        (isIndeterminate
+            ? Icon(
+                Icons.schedule_rounded,
+                size: (size * 0.36).clamp(12.0, 18.0),
+                color: glass.accent,
+              )
+            : Padding(
+                padding: EdgeInsets.all(strokeWidth + 2),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: NumberFlowText(
+                    '${(clamped * 100).round()}%',
+                    style: (theme.textTheme.labelMedium ?? const TextStyle(fontSize: 12)).copyWith(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: glass.accent,
+                    ),
+                  ),
+                ),
+              ));
+
+    return SizedBox(
+      width: size,
+      height: size,
+      child: TweenAnimationBuilder<double>(
+        tween: Tween<double>(begin: clamped, end: clamped),
+        duration: duration,
+        curve: LinkSendMotion.snappy,
+        builder: (context, animatedValue, child) {
+          return CustomPaint(
+            painter: _LiquidProgressRingPainter(
+              progress: animatedValue,
+              isIndeterminate: isIndeterminate,
+              strokeWidth: strokeWidth,
+              trackColor: trackColor,
+              accent: glass.accent,
+              accentSecondary: glass.accentSecondary,
+              isDark: isDark,
+            ),
+            child: Center(child: child),
+          );
+        },
+        child: innerContent,
+      ),
+    );
+  }
+}
+
+class _LiquidProgressRingPainter extends CustomPainter {
+  final double progress;
+  final bool isIndeterminate;
+  final double strokeWidth;
+  final Color trackColor;
+  final Color accent;
+  final Color accentSecondary;
+  final bool isDark;
+
+  const _LiquidProgressRingPainter({
+    required this.progress,
+    required this.isIndeterminate,
+    required this.strokeWidth,
+    required this.trackColor,
+    required this.accent,
+    required this.accentSecondary,
+    required this.isDark,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final rect = Offset.zero & size;
+    final center = rect.center;
+    final radius = (math.min(size.width, size.height) - strokeWidth) / 2;
+    if (radius <= 0) return;
+
+    final trackPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth
+      ..color = trackColor;
+    canvas.drawCircle(center, radius, trackPaint);
+
+    final sweep = isIndeterminate ? math.pi * 0.55 : (math.pi * 2 * progress.clamp(0.0, 1.0));
+    if (sweep <= 0.001) return;
+
+    final arcRect = Rect.fromCircle(center: center, radius: radius);
+    if (isDark && !isIndeterminate) {
+      final glowPaint = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = strokeWidth
+        ..strokeCap = StrokeCap.round
+        ..color = accent.withValues(alpha: 0.40)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4);
+      canvas.drawArc(arcRect, -math.pi / 2, sweep, false, glowPaint);
+    }
+
+    final arcPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth
+      ..strokeCap = StrokeCap.round;
+
+    if (isIndeterminate) {
+      arcPaint.color = accent.withValues(alpha: 0.75);
+    } else {
+      arcPaint.shader = SweepGradient(
+        startAngle: 0,
+        endAngle: math.pi * 2,
+        colors: [accent, accentSecondary, accent],
+        stops: const [0.0, 0.55, 1.0],
+        transform: const GradientRotation(-math.pi / 2),
+      ).createShader(arcRect);
+    }
+    canvas.drawArc(arcRect, -math.pi / 2, sweep, false, arcPaint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _LiquidProgressRingPainter oldDelegate) {
+    return oldDelegate.progress != progress ||
+        oldDelegate.isIndeterminate != isIndeterminate ||
+        oldDelegate.strokeWidth != strokeWidth ||
+        oldDelegate.trackColor != trackColor ||
+        oldDelegate.accent != accent ||
+        oldDelegate.accentSecondary != accentSecondary ||
+        oldDelegate.isDark != isDark;
+  }
+}
+
+/// Visual state for [AsyncStateButton].
+enum AsyncButtonState { idle, loading, done }
+
+/// Icon action button that smoothly transitions across idle, loading, and done states
+/// without layout jitter while supporting keyboard focus and accessible announcements.
+class AsyncStateButton extends StatefulWidget {
+  final AsyncButtonState state;
+  final IconData idleIcon;
+  final String tooltip;
+  final VoidCallback? onPressed;
+  final Color? color;
+  final Color? doneColor;
+  final double iconSize;
+  final double? minWidth;
+  final double? minHeight;
+  final String loadingLabel;
+  final String doneLabel;
+
+  const AsyncStateButton({
+    required this.state,
+    required this.idleIcon,
+    required this.tooltip,
+    required this.onPressed,
+    this.color,
+    this.doneColor,
+    this.iconSize = 18,
+    this.minWidth,
+    this.minHeight,
+    this.loadingLabel = '处理中',
+    this.doneLabel = '已完成',
+    super.key,
+  });
+
+  @override
+  State<AsyncStateButton> createState() => _AsyncStateButtonState();
+}
+
+class _AsyncStateButtonState extends State<AsyncStateButton> {
+  bool _focused = false;
+
+  void _activate() {
+    if (widget.state == AsyncButtonState.idle && widget.onPressed != null) {
+      widget.onPressed!();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final glass = LinkSendGlassColors.of(context);
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
+    final duration = LinkSendMotion.effectiveDuration(context, LinkSendMotion.medium);
+    final defaultMin = checkPlatformIsDesktop() ? 34.0 : 48.0;
+    final minW = widget.minWidth ?? defaultMin;
+    final minH = widget.minHeight ?? defaultMin;
+    final normalColor = widget.color ?? theme.colorScheme.onSurfaceVariant;
+    final successColor = widget.doneColor ?? glass.onlineText;
+    final canActivate = widget.state == AsyncButtonState.idle && widget.onPressed != null;
+
+    final semanticLabel = switch (widget.state) {
+      AsyncButtonState.idle => widget.tooltip,
+      AsyncButtonState.loading => widget.loadingLabel,
+      AsyncButtonState.done => widget.doneLabel,
+    };
+
+    final child = switch (widget.state) {
+      AsyncButtonState.idle => Icon(
+          widget.idleIcon,
+          key: const ValueKey('async_idle'),
+          size: widget.iconSize,
+          color: normalColor,
+        ),
+      AsyncButtonState.loading => disableAnimations
+          ? Icon(
+              Icons.hourglass_top_rounded,
+              key: const ValueKey('async_loading_static'),
+              size: 16,
+              color: normalColor,
+            )
+          : SizedBox(
+              key: const ValueKey('async_loading'),
+              width: 16,
+              height: 16,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: normalColor,
+              ),
+            ),
+      AsyncButtonState.done => Icon(
+          Icons.check_rounded,
+          key: const ValueKey('async_done'),
+          size: widget.iconSize,
+          color: successColor,
+        ),
+    };
+
+    return Semantics(
+      button: true,
+      enabled: canActivate,
+      liveRegion: true,
+      label: semanticLabel,
+      child: Tooltip(
+        message: semanticLabel,
+        child: FocusableActionDetector(
+          enabled: canActivate,
+          mouseCursor: canActivate ? SystemMouseCursors.click : SystemMouseCursors.basic,
+          onShowFocusHighlight: (focused) => setState(() => _focused = focused),
+          actions: <Type, Action<Intent>>{
+            ActivateIntent: CallbackAction<ActivateIntent>(
+              onInvoke: (_) {
+                _activate();
+                return null;
+              },
+            ),
+            ButtonActivateIntent: CallbackAction<ButtonActivateIntent>(
+              onInvoke: (_) {
+                _activate();
+                return null;
+              },
+            ),
+          },
+          child: InkWell(
+            borderRadius: BorderRadius.circular(10),
+            onTap: canActivate ? _activate : null,
+            child: DecoratedBox(
+              position: DecorationPosition.foreground,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(10),
+                border: _focused ? Border.all(color: theme.colorScheme.primary, width: 2) : null,
+              ),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minWidth: minW, minHeight: minH),
+                child: Center(
+                  widthFactor: 1.0,
+                  heightFactor: 1.0,
+                  child: AnimatedSwitcher(
+                    duration: duration,
+                    switchInCurve: LinkSendMotion.springOut,
+                    switchOutCurve: Curves.easeOut,
+                    transitionBuilder: (c, animation) => FadeTransition(
+                      opacity: animation,
+                      child: ScaleTransition(scale: animation, child: c),
+                    ),
+                    child: child,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }

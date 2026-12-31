@@ -1,3 +1,10 @@
+## 2.5.0 (2026-12-31)
+
+- feat(ui): 升级玻璃与动效原语库 `linksend_motion.dart`（`prismRim` 方向性光学棱镜描边、方向感知 `NumberFlowText`、`SlidingSegmentedPill` 单滑块分段胶囊、`LiquidProgressRing` 液态进度圆环、`AsyncStateButton` 三态异步按钮及 `SpringSwitch` 拉伸回弹），零新增外部依赖
+- feat(chat): 侧栏顶部常驻 `全部 | 在线` 滑动分段胶囊并支持拖拽排序（持久化至 `ls_peer_custom_order`，不改动 `peers.json`）；深色会话区叠加零 Ticker 静态青蓝环境光场与 20px 模糊棱镜顶栏/底栏；文件传输气泡接入液态进度圆环与完成标识；桌面拖放接收升级为棱镜毛玻璃光晕浮层
+- feat(remote): 远程桌面悬浮工具栏、缩放复位胶囊与右下角后台传输灵动岛统一升级为半透液态玻璃（`0xA60B1220` + `blurSigma: 22` + `prismRim` + 青绿投影），集成快捷剪贴板同步按钮并消除 `<12px` 微字号
+- docs(design): 同步 `DESIGN.md` 至 v2.5.0 规范，新增 `LinkSend-v2.5.0-优化设计文档.md`，并扩充动效与持久化单元测试至 232 项全部通过
+
 ## 2.4.1 (2026-12-30)
 
 - feat(remote): 远程桌面默认采用原生分辨率「原画」档（零降采样）保障内网清晰度，保留高清/均衡/流畅降采样档位并支持放大自动切回原画与高质量重采样

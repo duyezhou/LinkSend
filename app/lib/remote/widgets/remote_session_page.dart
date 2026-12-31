@@ -5,6 +5,8 @@ import 'dart:math' as math;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:localsend_app/chat/chat_models.dart';
+import 'package:localsend_app/chat/chat_provider.dart';
 import 'package:localsend_app/remote/remote_client.dart';
 import 'package:localsend_app/remote/remote_models.dart';
 import 'package:localsend_app/remote/remote_provider.dart';
@@ -13,6 +15,7 @@ import 'package:localsend_app/remote/widgets/remote_camera_voice_page.dart';
 import 'package:localsend_app/remote/widgets/remote_file_manager_page.dart';
 import 'package:localsend_app/remote/widgets/remote_terminal_page.dart';
 import 'package:localsend_app/remote/widgets/remote_trackpad_layer.dart';
+import 'package:localsend_app/ui/linksend_motion.dart';
 import 'package:localsend_app/util/native/platform_check.dart';
 import 'package:localsend_app/util/ui/snackbar.dart';
 import 'package:path/path.dart' as p;
@@ -57,6 +60,8 @@ class _RemoteSessionPageState extends State<RemoteSessionPage> with Refena {
   double _lastPinchDist = 0.0;
   Offset _lastPinchMid = Offset.zero;
   Timer? _zoomBoostTimer;
+  AsyncButtonState _clipboardSyncState = AsyncButtonState.idle;
+  Timer? _clipboardStateTimer;
 
   void _scheduleZoomQualitySync(RemoteClientSession session) {
     _zoomBoostTimer?.cancel();
@@ -120,6 +125,7 @@ class _RemoteSessionPageState extends State<RemoteSessionPage> with Refena {
   @override
   void dispose() {
     _zoomBoostTimer?.cancel();
+    _clipboardStateTimer?.cancel();
     _canvasFocusNode.dispose();
     _softInputController.dispose();
     if (_isFullScreen && checkPlatformIsDesktop()) {
@@ -171,6 +177,40 @@ class _RemoteSessionPageState extends State<RemoteSessionPage> with Refena {
     if (mounted) context.showSnackBar('已将本机剪贴板文本同步到对方设备');
   }
 
+  Future<void> _handleQuickClipboardSync(RemoteClientSession session) async {
+    if (_clipboardSyncState != AsyncButtonState.idle) return;
+    setState(() => _clipboardSyncState = AsyncButtonState.loading);
+    try {
+      await _syncClipboardToRemote(session);
+      if (!mounted) return;
+      setState(() => _clipboardSyncState = AsyncButtonState.done);
+      _clipboardStateTimer?.cancel();
+      _clipboardStateTimer = Timer(const Duration(milliseconds: 1400), () {
+        if (mounted) {
+          setState(() => _clipboardSyncState = AsyncButtonState.idle);
+        }
+      });
+    } catch (_) {
+      if (mounted) {
+        setState(() => _clipboardSyncState = AsyncButtonState.idle);
+      }
+    }
+  }
+
+  ChatMessage? _findActiveTransfer(ChatState chatState) {
+    ChatMessage? latest;
+    for (final list in chatState.messagesByPeer.values) {
+      for (final msg in list) {
+        if (msg.status == ChatMessageStatus.sending) {
+          if (latest == null || msg.createdAt.isAfter(latest.createdAt)) {
+            latest = msg;
+          }
+        }
+      }
+    }
+    return latest;
+  }
+
   void _pullClipboardFromRemote(RemoteClientSession session) {
     session.onRemoteClipboard = (text) async {
       await Clipboard.setData(ClipboardData(text: text));
@@ -206,6 +246,8 @@ class _RemoteSessionPageState extends State<RemoteSessionPage> with Refena {
   @override
   Widget build(BuildContext context) {
     final remoteState = context.watch(remoteProvider);
+    final chatState = context.watch(chatProvider);
+    final activeTransfer = _findActiveTransfer(chatState);
     final sessions = remoteState.sessions;
     final activeId = remoteState.activeSessionId ?? widget.initialSessionId;
     final session = sessions[activeId];
@@ -261,37 +303,38 @@ class _RemoteSessionPageState extends State<RemoteSessionPage> with Refena {
                             top: _toolbarOffset.dy.clamp(6.0, (constraints.maxHeight - 52).clamp(6.0, 9999.0)),
                             child: _buildFloatingToolbar(context, session, constraints),
                           ),
-                          if (_toolbarCollapsed && _viewport.isZoomed)
-                            Positioned(
-                              right: 12,
-                              bottom: _trackpadMode ? 62 : 12,
-                              child: Material(
-                                color: const Color(0xD91E293B),
-                                borderRadius: BorderRadius.circular(18),
-                                elevation: 4,
-                                child: InkWell(
-                                  borderRadius: BorderRadius.circular(18),
-                                  onTap: () {
-                                    setState(() => _viewport.reset());
-                                    _scheduleZoomQualitySync(session);
-                                  },
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        const Icon(Icons.zoom_out_map_rounded, color: Colors.lightBlueAccent, size: 14),
-                                        const SizedBox(width: 4),
-                                        Text(
-                                          '${_viewport.scale.toStringAsFixed(1)}x · 复位',
-                                          style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w600),
-                                        ),
-                                      ],
+                          Positioned(
+                            right: 12,
+                            bottom: _trackpadMode ? 62 : 12,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: [
+                                AnimatedSwitcher(
+                                  duration: LinkSendMotion.effectiveDuration(context, LinkSendMotion.medium),
+                                  switchInCurve: LinkSendMotion.snappy,
+                                  switchOutCurve: Curves.easeOut,
+                                  transitionBuilder: (child, animation) => FadeTransition(
+                                    opacity: animation,
+                                    child: ScaleTransition(
+                                      scale: Tween<double>(begin: 0.94, end: 1.0).animate(animation),
+                                      alignment: Alignment.bottomRight,
+                                      child: child,
                                     ),
                                   ),
+                                  child: activeTransfer == null
+                                      ? const SizedBox.shrink(key: ValueKey('no_transfer'))
+                                      : Padding(
+                                          key: ValueKey('transfer_${activeTransfer.id}'),
+                                          padding: EdgeInsets.only(bottom: (_toolbarCollapsed && _viewport.isZoomed) ? 8 : 0),
+                                          child: _buildBackgroundTransferIsland(context, activeTransfer),
+                                        ),
                                 ),
-                              ),
+                                if (_toolbarCollapsed && _viewport.isZoomed)
+                                  _buildZoomResetCapsule(context, session),
+                              ],
                             ),
+                          ),
                           if (_showSoftKeyboardBar)
                             Positioned(
                               left: 12,
@@ -691,151 +734,326 @@ class _RemoteSessionPageState extends State<RemoteSessionPage> with Refena {
     );
   }
 
+  Widget _buildZoomResetCapsule(BuildContext context, RemoteClientSession session) {
+    final theme = Theme.of(context);
+    final glass = LinkSendGlassColors.of(context);
+    final labelStyle = (theme.textTheme.labelMedium ?? const TextStyle(fontSize: 12)).copyWith(
+      fontSize: 12,
+      color: Colors.white,
+      fontWeight: FontWeight.w600,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
+    return LinkSendGlassSurface(
+      enableBlur: true,
+      blurSigma: 22,
+      prismRim: true,
+      borderRadius: BorderRadius.circular(999),
+      color: const Color(0xA60B1220),
+      boxShadow: [
+        BoxShadow(
+          color: Colors.black.withValues(alpha: 0.36),
+          blurRadius: 14,
+          offset: const Offset(0, 4),
+        ),
+        BoxShadow(
+          color: glass.accent.withValues(alpha: 0.16),
+          blurRadius: 14,
+          spreadRadius: -2,
+        ),
+      ],
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(999),
+          onTap: () {
+            setState(() => _viewport.reset());
+            _scheduleZoomQualitySync(session);
+          },
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.zoom_out_map_rounded, color: glass.accent, size: 15),
+                const SizedBox(width: 5),
+                NumberFlowText('${_viewport.scale.toStringAsFixed(1)}x', style: labelStyle),
+                Text(' · 复位', style: labelStyle),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBackgroundTransferIsland(BuildContext context, ChatMessage transfer) {
+    final theme = Theme.of(context);
+    final glass = LinkSendGlassColors.of(context);
+    final labelStyle = (theme.textTheme.labelMedium ?? const TextStyle(fontSize: 12)).copyWith(
+      fontSize: 12,
+      color: Colors.white,
+      fontWeight: FontWeight.w600,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
+    final pct = (transfer.progress.clamp(0.0, 1.0) * 100).round();
+    final name = transfer.fileName ?? '文件传输';
+
+    return LinkSendGlassSurface(
+      enableBlur: true,
+      blurSigma: 22,
+      prismRim: true,
+      borderRadius: BorderRadius.circular(999),
+      color: const Color(0xA60B1220),
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+      boxShadow: [
+        BoxShadow(
+          color: Colors.black.withValues(alpha: 0.36),
+          blurRadius: 16,
+          offset: const Offset(0, 4),
+        ),
+        BoxShadow(
+          color: glass.accent.withValues(alpha: 0.16),
+          blurRadius: 16,
+          spreadRadius: -2,
+        ),
+      ],
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          LiquidProgressRing(
+            value: transfer.progress,
+            size: 32,
+            strokeWidth: 3,
+            center: const SizedBox.shrink(),
+          ),
+          const SizedBox(width: 8),
+          NumberFlowText(
+            '$pct%',
+            style: labelStyle.copyWith(color: glass.accent, fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(width: 8),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 180),
+            child: Text(
+              name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: labelStyle.copyWith(color: Colors.white.withValues(alpha: 0.92), fontWeight: FontWeight.w500),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildFloatingToolbar(
     BuildContext context,
     RemoteClientSession session,
     BoxConstraints constraints,
   ) {
+    final theme = Theme.of(context);
+    final glass = LinkSendGlassColors.of(context);
     final isNarrow = constraints.maxWidth < 540;
     final maxBarWidth = (constraints.maxWidth - 12).clamp(150.0, 980.0);
     const btnPad = EdgeInsets.all(6);
     const btnConstraints = BoxConstraints(minWidth: 34, minHeight: 34);
+    final baseLabelStyle = (theme.textTheme.labelMedium ?? const TextStyle(fontSize: 12)).copyWith(
+      fontSize: 12,
+      color: Colors.white,
+      fontWeight: FontWeight.w600,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
 
     return ConstrainedBox(
       constraints: BoxConstraints(maxWidth: maxBarWidth),
-      child: Material(
-        color: const Color(0xE61E293B),
-        elevation: 8,
-        borderRadius: BorderRadius.circular(24),
-        child: Padding(
-          padding: EdgeInsets.symmetric(horizontal: isNarrow ? 5 : 8, vertical: 3),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              GestureDetector(
-                onPanUpdate: (details) {
-                  setState(() {
-                    _toolbarOffset += details.delta;
-                  });
-                },
-                child: Padding(
-                  padding: EdgeInsets.symmetric(horizontal: isNarrow ? 3 : 6, vertical: 6),
-                  child: const Icon(Icons.drag_indicator_rounded, color: Colors.white60, size: 17),
-                ),
-              ),
-              if (_toolbarCollapsed) ...[
-                ConstrainedBox(
-                  constraints: BoxConstraints(maxWidth: maxBarWidth - 80),
-                  child: Text(
-                    '${session.peerAlias} · ${session.currentFps}fps',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600),
+      child: LinkSendGlassSurface(
+        enableBlur: true,
+        blurSigma: 22,
+        prismRim: true,
+        borderRadius: BorderRadius.circular(999),
+        color: const Color(0xA60B1220),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.38),
+            blurRadius: 18,
+            offset: const Offset(0, 6),
+          ),
+          BoxShadow(
+            color: glass.accent.withValues(alpha: 0.18),
+            blurRadius: 18,
+            spreadRadius: -2,
+          ),
+        ],
+        child: Material(
+          color: Colors.transparent,
+          child: Padding(
+            padding: EdgeInsets.symmetric(horizontal: isNarrow ? 6 : 10, vertical: 3),
+            child: AnimatedSize(
+              duration: LinkSendMotion.effectiveDuration(context, LinkSendMotion.layout),
+              curve: LinkSendMotion.fluidLayout,
+              alignment: Alignment.centerLeft,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  GestureDetector(
+                    onPanUpdate: (details) {
+                      setState(() {
+                        _toolbarOffset += details.delta;
+                      });
+                    },
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(horizontal: isNarrow ? 3 : 5, vertical: 6),
+                      child: const Icon(Icons.drag_indicator_rounded, color: Colors.white60, size: 17),
+                    ),
                   ),
-                ),
-                IconButton(
-                  visualDensity: VisualDensity.compact,
-                  padding: btnPad,
-                  constraints: btnConstraints,
-                  icon: const Icon(Icons.unfold_more_rounded, color: Colors.lightBlueAccent, size: 18),
-                  tooltip: '展开工具栏',
-                  onPressed: () => setState(() => _toolbarCollapsed = false),
-                ),
-              ] else ...[
-                Padding(
-                  padding: const EdgeInsets.only(right: 4),
-                  child: isNarrow
-                      ? ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 76),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                session.peerAlias,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600, height: 1.15),
+                  OnlineStatusDot(
+                    online: session.connected,
+                    size: 8,
+                    borderColor: const Color(0xFF0F172A),
+                  ),
+                  const SizedBox(width: 6),
+                  if (_toolbarCollapsed) ...[
+                    NumberFlowText(
+                      '${_viewport.scale.toStringAsFixed(1)}x',
+                      style: baseLabelStyle.copyWith(
+                        color: _viewport.isZoomed ? glass.accent : Colors.white,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      session.effectiveQuality.label,
+                      style: baseLabelStyle.copyWith(color: Colors.white70, fontWeight: FontWeight.w500),
+                    ),
+                    const SizedBox(width: 2),
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      padding: btnPad,
+                      constraints: btnConstraints,
+                      icon: Icon(Icons.unfold_more_rounded, color: glass.accent, size: 18),
+                      tooltip: '展开工具栏',
+                      onPressed: () => setState(() => _toolbarCollapsed = false),
+                    ),
+                  ] else ...[
+                    Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: isNarrow
+                          ? ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 96),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  NumberFlowText(
+                                    '${_viewport.scale.toStringAsFixed(1)}x',
+                                    style: baseLabelStyle.copyWith(
+                                      color: _viewport.isZoomed ? glass.accent : Colors.white,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Flexible(
+                                    child: Text(
+                                      session.effectiveQuality.label,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: baseLabelStyle.copyWith(color: Colors.white70, fontWeight: FontWeight.w500),
+                                    ),
+                                  ),
+                                ],
                               ),
-                              Text(
-                                '${session.currentFps}fps·${session.latencyMs}ms',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(color: Colors.white70, fontSize: 9.5, height: 1.1),
-                              ),
-                            ],
-                          ),
-                        )
-                      : ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 190),
-                          child: Text(
-                            '${session.peerAlias} (${session.currentFps}fps · ${session.latencyMs}ms)',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600),
-                          ),
-                        ),
-                ),
-                Flexible(
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        IconButton(
-                          visualDensity: VisualDensity.compact,
-                          padding: btnPad,
-                          constraints: btnConstraints,
-                          icon: Icon(
-                            _trackpadMode ? Icons.mouse_rounded : Icons.touch_app_rounded,
-                            color: _trackpadMode ? Colors.lightBlueAccent : Colors.white,
-                            size: 18,
-                          ),
-                          tooltip: _trackpadMode ? '当前：触控板模式（点击切回触控）' : '当前：触控模式（点击切至触控板）',
-                          onPressed: () {
-                            setState(() => _trackpadMode = !_trackpadMode);
-                            context.showSnackBar(_trackpadMode ? '已切换至笔记本触控板模式' : '已切换至直接触控模式');
-                          },
-                        ),
-                        IconButton(
-                          visualDensity: VisualDensity.compact,
-                          padding: btnPad,
-                          constraints: btnConstraints,
-                          icon: Icon(
-                            Icons.zoom_out_rounded,
-                            color: _viewport.isZoomed ? Colors.white : Colors.white38,
-                            size: 18,
-                          ),
-                          tooltip: '缩小画面',
-                          onPressed: _viewport.isZoomed ? () => _stepZoom(session, 1 / 1.4) : null,
-                        ),
-                        InkWell(
-                          borderRadius: BorderRadius.circular(10),
-                          onTap: () => _resetOrToggleZoom(session),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 6),
-                            child: Text(
-                              '${_viewport.scale.toStringAsFixed(1)}x',
-                              style: TextStyle(
-                                color: _viewport.isZoomed ? Colors.lightBlueAccent : Colors.white70,
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w600,
+                            )
+                          : ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 240),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Flexible(
+                                    child: Text(
+                                      session.peerAlias,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: baseLabelStyle,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    '${session.effectiveQuality.label} · ${session.currentFps}fps · ${session.latencyMs}ms',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: baseLabelStyle.copyWith(color: Colors.white70, fontWeight: FontWeight.w500),
+                                  ),
+                                ],
                               ),
                             ),
-                          ),
-                        ),
-                        IconButton(
-                          visualDensity: VisualDensity.compact,
-                          padding: btnPad,
-                          constraints: btnConstraints,
-                          icon: Icon(
-                            Icons.zoom_in_rounded,
-                            color: _viewport.scale < RemoteViewportController.maxScale - 0.01 ? Colors.white : Colors.white38,
-                            size: 18,
-                          ),
-                          tooltip: '放大画面',
-                          onPressed: _viewport.scale < RemoteViewportController.maxScale - 0.01 ? () => _stepZoom(session, 1.4) : null,
-                        ),
+                    ),
+                    Flexible(
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              padding: btnPad,
+                              constraints: btnConstraints,
+                              icon: Icon(
+                                _trackpadMode ? Icons.mouse_rounded : Icons.touch_app_rounded,
+                                color: _trackpadMode ? glass.accent : Colors.white,
+                                size: 18,
+                              ),
+                              tooltip: _trackpadMode ? '当前：触控板模式（点击切回触控）' : '当前：触控模式（点击切至触控板）',
+                              onPressed: () {
+                                setState(() => _trackpadMode = !_trackpadMode);
+                                context.showSnackBar(_trackpadMode ? '已切换至笔记本触控板模式' : '已切换至直接触控模式');
+                              },
+                            ),
+                            AsyncStateButton(
+                              state: _clipboardSyncState,
+                              idleIcon: Icons.content_paste_go_rounded,
+                              tooltip: '发送本机剪贴板',
+                              loadingLabel: '正在同步剪贴板',
+                              doneLabel: '已同步剪贴板',
+                              color: Colors.white,
+                              doneColor: glass.onlineEmerald,
+                              minWidth: 34,
+                              minHeight: 34,
+                              onPressed: () => unawaited(_handleQuickClipboardSync(session)),
+                            ),
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              padding: btnPad,
+                              constraints: btnConstraints,
+                              icon: Icon(
+                                Icons.zoom_out_rounded,
+                                color: _viewport.isZoomed ? Colors.white : Colors.white38,
+                                size: 18,
+                              ),
+                              tooltip: '缩小画面',
+                              onPressed: _viewport.isZoomed ? () => _stepZoom(session, 1 / 1.4) : null,
+                            ),
+                            InkWell(
+                              borderRadius: BorderRadius.circular(10),
+                              onTap: () => _resetOrToggleZoom(session),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 6),
+                                child: NumberFlowText(
+                                  '${_viewport.scale.toStringAsFixed(1)}x',
+                                  style: baseLabelStyle.copyWith(
+                                    color: _viewport.isZoomed ? glass.accent : Colors.white70,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              padding: btnPad,
+                              constraints: btnConstraints,
+                              icon: Icon(
+                                Icons.zoom_in_rounded,
+                                color: _viewport.scale < RemoteViewportController.maxScale - 0.01 ? Colors.white : Colors.white38,
+                                size: 18,
+                              ),
+                              tooltip: '放大画面',
+                              onPressed: _viewport.scale < RemoteViewportController.maxScale - 0.01 ? () => _stepZoom(session, 1.4) : null,
+                            ),
                         if (session.displays.length > 1)
                           PopupMenuButton<int>(
                             tooltip: '切换显示器',
@@ -1024,6 +1242,8 @@ class _RemoteSessionPageState extends State<RemoteSessionPage> with Refena {
                 ),
               ],
             ],
+          ),
+            ),
           ),
         ),
       ),

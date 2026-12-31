@@ -483,16 +483,44 @@ class _ChatConversationViewState extends State<ChatConversationView> with Refena
         : (effectiveIp != null ? '直连地址 $effectiveIp' : '离线');
     final isPaired = peer?.trusted == true;
 
+    final isDark = theme.brightness == Brightness.dark;
     return ChatDropZone(
       enabled: checkPlatformIsDesktop(),
       onDropPayload: _handleDroppedPayload,
-      child: Column(
+      child: Stack(
+        children: [
+          if (isDark)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: RadialGradient(
+                      center: const Alignment(0.75, -0.85),
+                      radius: 1.15,
+                      colors: [
+                        glass.ambientGlow.withValues(alpha: 0.24),
+                        glass.accentSecondary.withValues(alpha: 0.05),
+                        Colors.transparent,
+                      ],
+                      stops: const [0.0, 0.45, 1.0],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          Column(
         children: [
           // Frosted Glass Header with one-click Remote Control button & Pairing Status
           LinkSendGlassSurface(
             enableBlur: true,
+            blurSigma: 20,
             borderRadius: BorderRadius.zero,
-            border: Border(bottom: BorderSide(color: glass.borderColor, width: 1)),
+            border: Border(
+              bottom: BorderSide(
+                color: isDark ? glass.accent.withValues(alpha: 0.22) : glass.borderColor,
+                width: 1,
+              ),
+            ),
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             child: Row(
               children: [
@@ -588,15 +616,28 @@ class _ChatConversationViewState extends State<ChatConversationView> with Refena
                 TactilePress(
                   enabled: !_launchingRemote && isReachable,
                   scale: 0.95,
-                  child: FilledButton.tonalIcon(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(999),
+                      boxShadow: (isReachable && isDark)
+                          ? [
+                              BoxShadow(
+                                color: glass.accent.withValues(alpha: 0.22),
+                                blurRadius: 12,
+                                offset: const Offset(0, 2),
+                              ),
+                            ]
+                          : null,
+                    ),
+                    child: FilledButton.tonalIcon(
                     style: FilledButton.styleFrom(
-                      backgroundColor: glass.accent.withValues(alpha: isReachable ? 0.18 : 0.08),
+                      backgroundColor: glass.accent.withValues(alpha: isReachable ? (isDark ? 0.22 : 0.16) : 0.08),
                       foregroundColor: isReachable ? glass.accent : theme.colorScheme.onSurfaceVariant,
                       side: BorderSide(
-                        color: isReachable ? glass.accent.withValues(alpha: 0.45) : glass.borderColor,
+                        color: isReachable ? glass.accent.withValues(alpha: isDark ? 0.58 : 0.45) : glass.borderColor,
                       ),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
                     ),
                     onPressed: (_launchingRemote || !isReachable) ? null : () => _launchRemoteTool(RemoteToolType.desktop),
                     icon: AnimatedSwitcher(
@@ -615,6 +656,7 @@ class _ChatConversationViewState extends State<ChatConversationView> with Refena
                             ),
                     ),
                     label: const Text('远程'),
+                  ),
                   ),
                 ),
                 const SizedBox(width: 6),
@@ -849,15 +891,23 @@ class _ChatConversationViewState extends State<ChatConversationView> with Refena
               padding: const EdgeInsets.fromLTRB(10, 4, 10, 10),
               child: LinkSendGlassSurface(
                 enableBlur: true,
+                blurSigma: 20,
+                prismRim: true,
                 borderRadius: BorderRadius.circular(26),
                 boxShadow: [
                   BoxShadow(
                     color: glass.shadowColor,
-                    blurRadius: 18,
+                    blurRadius: 20,
                     offset: const Offset(0, 6),
                   ),
+                  if (isDark)
+                    BoxShadow(
+                      color: glass.accent.withValues(alpha: 0.12),
+                      blurRadius: 18,
+                      spreadRadius: -2,
+                    ),
                 ],
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
@@ -989,6 +1039,8 @@ class _ChatConversationViewState extends State<ChatConversationView> with Refena
               ),
             ),
           ),
+        ],
+      ),
         ],
       ),
     );

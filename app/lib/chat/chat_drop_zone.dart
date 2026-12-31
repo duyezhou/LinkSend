@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:localsend_app/chat/chat_models.dart';
+import 'package:localsend_app/ui/linksend_motion.dart';
 import 'package:logging/logging.dart';
 import 'package:super_clipboard/super_clipboard.dart';
 import 'package:super_drag_and_drop/super_drag_and_drop.dart';
@@ -260,41 +261,87 @@ class _ChatDropZoneState extends State<ChatDropZone> {
           if (_isDragging)
             Positioned.fill(
               child: IgnorePointer(
-                child: Container(
-                  margin: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: theme.colorScheme.primaryContainer.withValues(alpha: 0.9),
-                    borderRadius: BorderRadius.circular(18),
-                    border: Border.all(
-                      color: theme.colorScheme.primary,
-                      width: 2.5,
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: TweenAnimationBuilder<double>(
+                    tween: Tween<double>(begin: 0.0, end: 1.0),
+                    duration: LinkSendMotion.effectiveDuration(context, LinkSendMotion.medium),
+                    curve: LinkSendMotion.snappy,
+                    builder: (context, t, child) => Opacity(
+                      opacity: t,
+                      child: Transform.scale(
+                        scale: 0.96 + 0.04 * t,
+                        child: child,
+                      ),
                     ),
-                  ),
-                  child: Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          Icons.file_upload_outlined,
-                          size: 64,
-                          color: theme.colorScheme.onPrimaryContainer,
-                        ),
-                        const SizedBox(height: 12),
-                        Text(
-                          '松手直接发送到对话',
-                          style: theme.textTheme.titleLarge?.copyWith(
-                            color: theme.colorScheme.onPrimaryContainer,
-                            fontWeight: FontWeight.bold,
+                    child: Builder(
+                      builder: (context) {
+                        final glass = LinkSendGlassColors.of(context);
+                        final isDark = theme.brightness == Brightness.dark;
+                        return LinkSendGlassSurface(
+                          enableBlur: true,
+                          blurSigma: 18,
+                          prismRim: true,
+                          borderRadius: BorderRadius.circular(18),
+                          color: isDark
+                              ? const Color(0xFF0B1320).withValues(alpha: 0.78)
+                              : Colors.white.withValues(alpha: 0.80),
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: RadialGradient(
+                                center: Alignment.center,
+                                radius: 0.95,
+                                colors: [
+                                  glass.accent.withValues(alpha: isDark ? 0.22 : 0.14),
+                                  glass.accentSecondary.withValues(alpha: isDark ? 0.10 : 0.06),
+                                  Colors.transparent,
+                                ],
+                                stops: const [0.0, 0.55, 1.0],
+                              ),
+                            ),
+                            child: Center(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Container(
+                                    width: 72,
+                                    height: 72,
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      color: glass.accent.withValues(alpha: isDark ? 0.18 : 0.12),
+                                      border: Border.all(
+                                        color: glass.accent.withValues(alpha: 0.45),
+                                        width: 1.5,
+                                      ),
+                                    ),
+                                    alignment: Alignment.center,
+                                    child: Icon(
+                                      Icons.file_upload_outlined,
+                                      size: 36,
+                                      color: glass.accent,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 14),
+                                  Text(
+                                    '松手直接发送到对话',
+                                    style: theme.textTheme.titleLarge?.copyWith(
+                                      color: theme.colorScheme.onSurface,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    '支持文件、文件夹、图片、文字、网页链接',
+                                    style: theme.textTheme.bodyMedium?.copyWith(
+                                      color: theme.colorScheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
                           ),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          '支持文件、文件夹、图片、文字、网页链接',
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            color: theme.colorScheme.onPrimaryContainer.withValues(alpha: 0.85),
-                          ),
-                        ),
-                      ],
+                        );
+                      },
                     ),
                   ),
                 ),

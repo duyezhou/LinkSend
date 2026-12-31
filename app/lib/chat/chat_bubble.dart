@@ -826,17 +826,27 @@ class ChatBubble extends StatelessWidget {
     }
 
     final glass = LinkSendGlassColors.of(context);
+    final secondaryTextColor = (_isSent && theme.brightness == Brightness.dark)
+        ? const Color(0xFFCCFBF1).withValues(alpha: 0.82)
+        : theme.colorScheme.onSurfaceVariant;
+    final labelStyle = (theme.textTheme.labelMedium ?? const TextStyle(fontSize: 12)).copyWith(
+      fontSize: 12,
+      color: secondaryTextColor,
+    );
     return InkWell(
       onTap: onTapAction,
       borderRadius: BorderRadius.circular(12),
       child: Container(
-        padding: const EdgeInsets.all(10),
+        constraints: const BoxConstraints(minWidth: 228),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
         decoration: BoxDecoration(
           color: theme.brightness == Brightness.dark
-              ? Colors.black.withValues(alpha: 0.24)
-              : Colors.white.withValues(alpha: 0.65),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: glass.borderColor),
+              ? Colors.black.withValues(alpha: 0.28)
+              : Colors.white.withValues(alpha: 0.72),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: isTransferring ? glass.accent.withValues(alpha: 0.42) : glass.borderColor,
+          ),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -875,38 +885,54 @@ class ChatBubble extends StatelessWidget {
                         Text(
                           sizeText,
                           style: theme.textTheme.bodySmall?.copyWith(
-                            color: (_isSent && theme.brightness == Brightness.dark)
-                                ? const Color(0xFFCCFBF1).withValues(alpha: 0.82)
-                                : theme.colorScheme.onSurfaceVariant,
+                            color: secondaryTextColor,
                           ),
                         ),
                     ],
                   ),
                 ),
-                if (path != null && !isTransferring) ...[
-                  const SizedBox(width: 8),
-                  IconButton(
-                    tooltip: Platform.isAndroid ? '打开文件' : '打开所在目录',
-                    visualDensity: VisualDensity.compact,
-                    icon: Icon(Platform.isAndroid ? Icons.open_in_new_rounded : Icons.folder_open, size: 18),
-                    onPressed: () => _revealInFolder(context, path),
-                  ),
-                ],
+                AnimatedSwitcher(
+                  duration: LinkSendMotion.effectiveDuration(context, LinkSendMotion.fast),
+                  switchInCurve: LinkSendMotion.snappy,
+                  switchOutCurve: Curves.easeOut,
+                  child: isTransferring
+                      ? Padding(
+                          key: const ValueKey('ring'),
+                          padding: const EdgeInsets.only(left: 8),
+                          child: LiquidProgressRing(
+                            value: message.status == ChatMessageStatus.queued ? null : message.progress,
+                            size: 46,
+                          ),
+                        )
+                      : (path != null
+                          ? Padding(
+                              key: const ValueKey('open_action'),
+                              padding: const EdgeInsets.only(left: 8),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Icons.check_circle_rounded, size: 16, color: glass.onlineText),
+                                  const SizedBox(width: 2),
+                                  IconButton(
+                                    tooltip: Platform.isAndroid ? '打开文件' : '打开所在目录',
+                                    visualDensity: VisualDensity.compact,
+                                    icon: Icon(Platform.isAndroid ? Icons.open_in_new_rounded : Icons.folder_open, size: 18),
+                                    onPressed: () => _revealInFolder(context, path),
+                                  ),
+                                ],
+                              ),
+                            )
+                          : const SizedBox.shrink(key: ValueKey('empty_action'))),
+                ),
               ],
             ),
             if (isTransferring) ...[
               const SizedBox(height: 10),
               LiquidProgressBar(value: message.status == ChatMessageStatus.queued ? null : message.progress),
-              const SizedBox(height: 4),
-              message.status == ChatMessageStatus.queued
-                  ? Text('排队中...', style: theme.textTheme.labelSmall)
-                  : NumberFlowText(
-                      '${(message.progress * 100).round()}%',
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        fontWeight: FontWeight.w600,
-                        color: glass.accent,
-                      ),
-                    ),
+              if (message.status == ChatMessageStatus.queued) ...[
+                const SizedBox(height: 4),
+                Text('排队中...', style: labelStyle),
+              ],
             ],
           ],
         ),

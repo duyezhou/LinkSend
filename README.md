@@ -49,13 +49,13 @@
 
 ## 下载安装
 
-前往 [**GitHub Releases**](../../releases) 下载最新正式版安装包（当前版本 `v2.4.1`）：
+前往 [**GitHub Releases**](../../releases) 下载最新正式版安装包（当前版本 `v2.5.0`）：
 
 | 平台 | 安装包文件 | 说明 |
 | :--- | :--- | :--- |
-| **Windows x64 安装版** | `LinkSend-v2.4.1-Windows-x64-Setup.exe` | NSIS 向导安装程序，自动创建桌面/开始菜单快捷方式、右键菜单并配置开机自启 |
-| **Windows x64 便携版** | `LinkSend-v2.4.1-Windows-x64-Portable.zip` | 免安装解压即用 |
-| **Android ARM64** | `LinkSend-v2.4.1-Android-arm64.apk` | 独立包名 `org.localsend.linksend`，支持与原版 LocalSend 共存 |
+| **Windows x64 安装版** | `LinkSend-v2.5.0-Windows-x64-Setup.exe` | NSIS 向导安装程序，自动创建桌面/开始菜单快捷方式、右键菜单并配置开机自启 |
+| **Windows x64 便携版** | `LinkSend-v2.5.0-Windows-x64-Portable.zip` | 免安装解压即用 |
+| **Android ARM64** | `LinkSend-v2.5.0-Android-arm64.apk` | 独立包名 `org.localsend.linksend`，支持与原版 LocalSend 共存 |
 
 ---
 

@@ -107,6 +107,7 @@ const _messageAlertVibrationKey = 'ls_message_alert_vibration';
 const _clipboardSyncEnabledKey = 'ls_clipboard_sync_enabled';
 const _clipboardHistoryEnabledKey = 'ls_clipboard_history_enabled';
 const _clipboardSyncPasswordsKey = 'ls_clipboard_sync_passwords';
+const _peerCustomOrderKey = 'ls_peer_custom_order';
 
 final persistenceProvider = Provider<PersistenceService>((ref) {
   throw Exception('persistenceProvider not initialized');
@@ -735,6 +736,28 @@ class PersistenceService {
 
   Future<void> setClipboardSyncPasswords(bool enabled) async {
     await _prefs.setBool(_clipboardSyncPasswordsKey, enabled);
+  }
+
+  List<String> getPeerCustomOrder() {
+    final raw = _prefs.getStringList(_peerCustomOrderKey);
+    if (raw == null || raw.isEmpty) {
+      return const <String>[];
+    }
+    return raw
+        .map((e) => e.trim().toUpperCase())
+        .where((e) => e.isNotEmpty)
+        .toList(growable: false);
+  }
+
+  Future<void> setPeerCustomOrder(List<String> order) async {
+    final seen = <String>{};
+    final normalized = <String>[];
+    for (final entry in order) {
+      final fp = entry.trim().toUpperCase();
+      if (fp.isEmpty || !seen.add(fp)) continue;
+      normalized.add(fp);
+    }
+    await _prefs.setStringList(_peerCustomOrderKey, normalized);
   }
 
   Future<void> clear() async {

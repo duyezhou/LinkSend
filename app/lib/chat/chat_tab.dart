@@ -10,6 +10,7 @@ import 'package:localsend_app/pages/home_page.dart';
 import 'package:localsend_app/provider/animation_provider.dart';
 import 'package:localsend_app/provider/network/nearby_devices_provider.dart';
 import 'package:localsend_app/provider/network/scan_facade.dart';
+import 'package:localsend_app/provider/persistence_provider.dart';
 import 'package:localsend_app/quick_share/quick_share_dialog.dart';
 import 'package:localsend_app/remote/remote_provider.dart';
 import 'package:localsend_app/remote/widgets/manual_connect_dialog.dart';
@@ -30,12 +31,19 @@ class ChatTab extends StatefulWidget {
 class _ChatTabState extends State<ChatTab> with Refena {
   String _selectedGroupFilter = '__ALL__';
   bool _sidebarExpanded = false;
+  List<String> _peerCustomOrder = const [];
   Timer? _presenceHeartbeatTimer;
 
   @override
   void initState() {
     super.initState();
     ensureRef((ref) async {
+      try {
+        final savedOrder = ref.read(persistenceProvider).getPeerCustomOrder();
+        if (mounted && savedOrder.isNotEmpty) {
+          setState(() => _peerCustomOrder = savedOrder);
+        }
+      } catch (_) {}
       await ref.notifier(chatProvider).initialize();
       try {
         await ref.global.dispatchAsync(StartSmartScan());
@@ -211,10 +219,16 @@ class _ChatTabState extends State<ChatTab> with Refena {
       }
       final online = onlineUpper[fp];
       final stored = chatState.peers[fp];
+      if (_selectedGroupFilter == '__ONLINE__' && online == null) {
+        continue;
+      }
       if (_selectedGroupFilter == '__FAV__' && stored?.favorite != true) {
         continue;
       }
-      if (_selectedGroupFilter != '__ALL__' && _selectedGroupFilter != '__FAV__' && stored?.groupName != _selectedGroupFilter) {
+      if (_selectedGroupFilter != '__ALL__' &&
+          _selectedGroupFilter != '__ONLINE__' &&
+          _selectedGroupFilter != '__FAV__' &&
+          stored?.groupName != _selectedGroupFilter) {
         continue;
       }
       items.add(
@@ -228,7 +242,18 @@ class _ChatTabState extends State<ChatTab> with Refena {
       );
     }
 
+    final orderIndex = <String, int>{
+      for (int i = 0; i < _peerCustomOrder.length; i++) _peerCustomOrder[i]: i,
+    };
+
     items.sort((a, b) {
+      final aOrder = orderIndex[a.fingerprint];
+      final bOrder = orderIndex[b.fingerprint];
+      if (aOrder != null || bOrder != null) {
+        if (aOrder == null) return 1;
+        if (bOrder == null) return -1;
+        if (aOrder != bOrder) return aOrder.compareTo(bOrder);
+      }
       final favCmp = ((b.peer?.favorite ?? false) ? 1 : 0).compareTo((a.peer?.favorite ?? false) ? 1 : 0);
       if (favCmp != 0) {
         return favCmp;
@@ -688,42 +713,19 @@ class _ChatTabState extends State<ChatTab> with Refena {
             ],
           ),
         ),
-        if (hasAnyFav || groups.isNotEmpty)
-          SizedBox(
-            height: checkPlatformIsDesktop() ? 44 : 52,
-            child: ListView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              children: [
-                Padding(
-                  padding: const EdgeInsets.only(right: 6),
-                  child: GlassFilterPill(
-                    label: const Text('全部'),
-                    selected: _selectedGroupFilter == '__ALL__',
-                    onTap: () => setState(() => _selectedGroupFilter = '__ALL__'),
-                  ),
-                ),
-                if (hasAnyFav)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 6),
-                    child: GlassFilterPill(
-                      label: const Text('收藏'),
-                      selected: _selectedGroupFilter == '__FAV__',
-                      onTap: () => setState(() => _selectedGroupFilter = '__FAV__'),
-                    ),
-                  ),
-                for (final g in groups)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 6),
-                    child: GlassFilterPill(
-                      label: Text(g),
-                      selected: _selectedGroupFilter == g,
-                      onTap: () => setState(() => _selectedGroupFilter = g),
-                    ),
-                  ),
-              ],
-            ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          child: SlidingSegmentedPill<String>(
+            selectedValue: _selectedGroupFilter,
+            onChanged: (next) => setState(() => _selectedGroupFilter = next),
+            options: [
+              const SlidingSegmentOption<String>(value: '__ALL__', label: '全部'),
+              const SlidingSegmentOption<String>(value: '__ONLINE__', label: '在线'),
+              if (hasAnyFav) const SlidingSegmentOption<String>(value: '__FAV__', label: '收藏'),
+              for (final g in groups) SlidingSegmentOption<String>(value: g, label: g),
+            ],
           ),
+        ),
         if (pendingShare != null)
           Padding(
             padding: const EdgeInsets.fromLTRB(10, 8, 10, 2),
@@ -797,161 +799,259 @@ class _ChatTabState extends State<ChatTab> with Refena {
                     ),
                   ),
                 )
-              : ListView.builder(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-                  itemCount: items.length,
-                  itemBuilder: (context, index) {
-                    final item = items[index];
-                    final isSelected = isSplit && item.fingerprint == selectedFp;
-                    final unread = item.peer?.unreadCount ?? 0;
-                    final isPaired = item.peer?.trusted == true;
-                    final isFav = item.peer?.favorite == true;
-                    final preview = item.peer?.lastMessagePreview;
-                    final groupTag = item.peer?.groupName;
-                    final isOnline = item.onlineDevice != null;
+              : Builder(
+                  builder: (context) {
+                    final canReorder = _selectedGroupFilter == '__ALL__' && items.length > 1;
+                    final isDesktop = checkPlatformIsDesktop();
 
-                    final tile = Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 3),
-                      child: TactilePress(
-                        scale: 0.985,
-                        child: AnimatedContainer(
-                          duration: LinkSendMotion.fast,
-                          curve: LinkSendMotion.snappy,
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(14),
-                            color: isSelected
-                                ? glass.accent.withValues(alpha: theme.brightness == Brightness.dark ? 0.16 : 0.12)
-                                : glass.glassFillStrong,
-                            border: Border.all(
-                              color: isSelected ? glass.accent.withValues(alpha: 0.55) : glass.borderColor,
-                              width: 1,
-                            ),
-                          ),
-                          child: Material(
-                            color: Colors.transparent,
-                            child: InkWell(
+                    Widget buildPeerTile(int index) {
+                      final item = items[index];
+                      final isSelected = isSplit && item.fingerprint == selectedFp;
+                      final unread = item.peer?.unreadCount ?? 0;
+                      final isPaired = item.peer?.trusted == true;
+                      final isFav = item.peer?.favorite == true;
+                      final preview = item.peer?.lastMessagePreview;
+                      final groupTag = item.peer?.groupName;
+                      final isOnline = item.onlineDevice != null;
+
+                      final tile = Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 3),
+                        child: TactilePress(
+                          scale: 0.985,
+                          child: AnimatedContainer(
+                            duration: LinkSendMotion.effectiveDuration(context, LinkSendMotion.fast),
+                            curve: LinkSendMotion.snappy,
+                            decoration: BoxDecoration(
                               borderRadius: BorderRadius.circular(14),
-                              onTap: () => _onTapPeer(context, item, isSplit),
-                              onLongPress: () => _showPeerContextMenu(context, item),
-                              child: Padding(
-                                padding: EdgeInsets.symmetric(horizontal: 12, vertical: isSplit ? 8 : 11),
-                                child: Row(
-                                  children: [
-                                    Stack(
-                                      clipBehavior: Clip.none,
-                                      children: [
-                                        Container(
-                                          width: isSplit ? 38 : 42,
-                                          height: isSplit ? 38 : 42,
-                                          decoration: BoxDecoration(
-                                            shape: BoxShape.circle,
-                                            color: isOnline
-                                                ? theme.colorScheme.primaryContainer
-                                                : theme.colorScheme.surfaceContainerHighest,
-                                            border: Border.all(
+                              color: isSelected
+                                  ? glass.accent.withValues(alpha: theme.brightness == Brightness.dark ? 0.16 : 0.12)
+                                  : glass.glassFillStrong,
+                              border: Border.all(
+                                color: isSelected ? glass.accent.withValues(alpha: 0.55) : glass.borderColor,
+                                width: 1,
+                              ),
+                            ),
+                            child: Material(
+                              color: Colors.transparent,
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(14),
+                                onTap: () => _onTapPeer(context, item, isSplit),
+                                onLongPress: () => _showPeerContextMenu(context, item),
+                                child: Padding(
+                                  padding: EdgeInsets.fromLTRB(12, isSplit ? 8 : 11, canReorder ? 4 : 12, isSplit ? 8 : 11),
+                                  child: Row(
+                                    children: [
+                                      Stack(
+                                        clipBehavior: Clip.none,
+                                        children: [
+                                          Container(
+                                            width: isSplit ? 38 : 42,
+                                            height: isSplit ? 38 : 42,
+                                            decoration: BoxDecoration(
+                                              shape: BoxShape.circle,
                                               color: isOnline
-                                                  ? glass.accent.withValues(alpha: 0.4)
-                                                  : glass.borderColor,
+                                                  ? theme.colorScheme.primaryContainer
+                                                  : theme.colorScheme.surfaceContainerHighest,
+                                              border: Border.all(
+                                                color: isOnline
+                                                    ? glass.accent.withValues(alpha: 0.4)
+                                                    : glass.borderColor,
+                                              ),
+                                            ),
+                                            alignment: Alignment.center,
+                                            child: Icon(
+                                              Icons.devices_rounded,
+                                              size: isSplit ? 19 : 21,
+                                              color: isOnline
+                                                  ? theme.colorScheme.onPrimaryContainer
+                                                  : theme.colorScheme.onSurfaceVariant,
                                             ),
                                           ),
-                                          alignment: Alignment.center,
-                                          child: Icon(
-                                            Icons.devices_rounded,
-                                            size: isSplit ? 19 : 21,
-                                            color: isOnline
-                                                ? theme.colorScheme.onPrimaryContainer
-                                                : theme.colorScheme.onSurfaceVariant,
-                                          ),
-                                        ),
-                                        Positioned(
-                                          right: -1,
-                                          bottom: -1,
-                                          child: OnlineStatusDot(
-                                            online: isOnline,
-                                            size: 11,
-                                            borderColor: isSelected
-                                                ? theme.colorScheme.surfaceContainerHigh
-                                                : glass.glassFillStrong,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                    const SizedBox(width: 12),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: [
-                                          Row(
-                                            children: [
-                                              Expanded(
-                                                child: Text(
-                                                  item.alias,
-                                                  maxLines: 1,
-                                                  overflow: TextOverflow.ellipsis,
-                                                  style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
-                                                ),
-                                              ),
-                                              if (isFav)
-                                                const Padding(
-                                                  padding: EdgeInsets.only(left: 3),
-                                                  child: Icon(Icons.star_rounded, size: 14, color: Colors.amber),
-                                                ),
-                                              if (isPaired)
-                                                Padding(
-                                                  padding: const EdgeInsets.only(left: 3),
-                                                  child: Icon(Icons.verified_user_rounded, size: 14, color: glass.onlineEmerald),
-                                                ),
-                                            ],
-                                          ),
-                                          const SizedBox(height: 2),
-                                          Text(
-                                            [
-                                              if (groupTag != null && groupTag.isNotEmpty) '[$groupTag]',
-                                              (preview != null && preview.isNotEmpty)
-                                                  ? preview
-                                                  : (isOnline ? '在线 · 点击对话或远控' : (item.peer?.lastIp ?? '离线')),
-                                            ].join(' '),
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: theme.textTheme.bodySmall?.copyWith(
-                                              color: theme.colorScheme.onSurfaceVariant,
+                                          Positioned(
+                                            right: -1,
+                                            bottom: -1,
+                                            child: OnlineStatusDot(
+                                              online: isOnline,
+                                              size: 11,
+                                              borderColor: isSelected
+                                                  ? theme.colorScheme.surfaceContainerHigh
+                                                  : glass.glassFillStrong,
                                             ),
                                           ),
                                         ],
                                       ),
-                                    ),
-                                    if (unread > 0) ...[
-                                      const SizedBox(width: 8),
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                                        decoration: BoxDecoration(
-                                          color: glass.accent,
-                                          borderRadius: BorderRadius.circular(999),
-                                        ),
-                                        child: NumberFlowText(
-                                          '$unread',
-                                          style: TextStyle(
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.w700,
-                                            color: theme.colorScheme.onPrimary,
-                                          ),
+                                      const SizedBox(width: 12),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            Row(
+                                              children: [
+                                                Expanded(
+                                                  child: Text(
+                                                    item.alias,
+                                                    maxLines: 1,
+                                                    overflow: TextOverflow.ellipsis,
+                                                    style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+                                                  ),
+                                                ),
+                                                if (isFav)
+                                                  const Padding(
+                                                    padding: EdgeInsets.only(left: 3),
+                                                    child: Icon(Icons.star_rounded, size: 14, color: Colors.amber),
+                                                  ),
+                                                if (isPaired)
+                                                  Padding(
+                                                    padding: const EdgeInsets.only(left: 3),
+                                                    child: Icon(Icons.verified_user_rounded, size: 14, color: glass.onlineEmerald),
+                                                  ),
+                                              ],
+                                            ),
+                                            const SizedBox(height: 2),
+                                            Text(
+                                              [
+                                                if (groupTag != null && groupTag.isNotEmpty) '[$groupTag]',
+                                                (preview != null && preview.isNotEmpty)
+                                                    ? preview
+                                                    : (isOnline ? '在线 · 点击对话或远控' : (item.peer?.lastIp ?? '离线')),
+                                              ].join(' '),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: theme.textTheme.bodySmall?.copyWith(
+                                                color: theme.colorScheme.onSurfaceVariant,
+                                              ),
+                                            ),
+                                          ],
                                         ),
                                       ),
+                                      if (unread > 0) ...[
+                                        const SizedBox(width: 8),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                          decoration: BoxDecoration(
+                                            color: glass.accent,
+                                            borderRadius: BorderRadius.circular(999),
+                                          ),
+                                          child: NumberFlowText(
+                                            '$unread',
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w700,
+                                              color: theme.colorScheme.onPrimary,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                      if (canReorder)
+                                        ReorderableDragStartListener(
+                                          index: index,
+                                          child: Tooltip(
+                                            message: '拖动排序',
+                                            child: Semantics(
+                                              label: '拖动调整 ${item.alias} 排序',
+                                              child: MouseRegion(
+                                                cursor: SystemMouseCursors.grab,
+                                                child: ConstrainedBox(
+                                                  constraints: BoxConstraints(
+                                                    minWidth: isDesktop ? 28 : 48,
+                                                    minHeight: isDesktop ? 32 : 48,
+                                                  ),
+                                                  child: Center(
+                                                    widthFactor: 1.0,
+                                                    heightFactor: 1.0,
+                                                    child: Icon(
+                                                      Icons.drag_indicator_rounded,
+                                                      size: 18,
+                                                      color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.55),
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
                                     ],
-                                  ],
+                                  ),
                                 ),
                               ),
                             ),
                           ),
                         ),
-                      ),
+                      );
+                      final wrapped = isSplit
+                          ? GestureDetector(
+                              onSecondaryTapUp: (d) => _showPeerContextMenu(context, item, globalPos: d.globalPosition),
+                              child: tile,
+                            )
+                          : tile;
+                      return KeyedSubtree(
+                        key: ValueKey('peer_${item.fingerprint}'),
+                        child: wrapped,
+                      );
+                    }
+
+                    if (!canReorder) {
+                      return ListView.builder(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                        itemCount: items.length,
+                        itemBuilder: (context, index) => buildPeerTile(index),
+                      );
+                    }
+
+                    return ReorderableListView.builder(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                      buildDefaultDragHandles: false,
+                      itemCount: items.length,
+                      proxyDecorator: (child, index, animation) {
+                        final disableAnimations = MediaQuery.disableAnimationsOf(context);
+                        return AnimatedBuilder(
+                          animation: animation,
+                          builder: (context, c) {
+                            final t = disableAnimations ? 1.0 : Curves.easeOut.transform(animation.value);
+                            return Transform.scale(
+                              scale: 1.0 + 0.02 * t,
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(
+                                    color: glass.accent.withValues(alpha: 0.72 * t),
+                                    width: 1.2,
+                                  ),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: glass.accent.withValues(alpha: 0.28 * t),
+                                      blurRadius: 16 * t,
+                                      offset: Offset(0, 6 * t),
+                                    ),
+                                    BoxShadow(
+                                      color: Colors.black.withValues(alpha: 0.22 * t),
+                                      blurRadius: 12 * t,
+                                      offset: Offset(0, 4 * t),
+                                    ),
+                                  ],
+                                ),
+                                child: c,
+                              ),
+                            );
+                          },
+                          child: child,
+                        );
+                      },
+                      onReorder: (oldIndex, newIndex) {
+                        if (newIndex > oldIndex) {
+                          newIndex -= 1;
+                        }
+                        if (oldIndex == newIndex) return;
+                        final nextOrder = items.map((e) => e.fingerprint).toList();
+                        final moved = nextOrder.removeAt(oldIndex);
+                        nextOrder.insert(newIndex, moved);
+                        setState(() => _peerCustomOrder = nextOrder);
+                        try {
+                          unawaited(ref.read(persistenceProvider).setPeerCustomOrder(nextOrder));
+                        } catch (_) {}
+                      },
+                      itemBuilder: (context, index) => buildPeerTile(index),
                     );
-                    return isSplit
-                        ? GestureDetector(
-                            onSecondaryTapUp: (d) => _showPeerContextMenu(context, item, globalPos: d.globalPosition),
-                            child: tile,
-                          )
-                        : tile;
                   },
                 ),
         ),
